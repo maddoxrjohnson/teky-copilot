@@ -136,10 +136,10 @@ def fillable(job: Job) -> bool:
 
 
 # Systems whose practice runs never reach a form. Oracle HCM and SuccessFactors showed no form or
-# wanted a login, SmartRecruiters always answered with a DataDome CAPTCHA, and Taleo career
-# sections sign in first; none has an adapter. iCIMS has one, but it stops before Apply on
-# purpose (robots.txt keeps clients out of its sign-in). A company site with no known system
-# still goes to the generic adapter.
+# wanted a login, and SmartRecruiters always answered with a DataDome CAPTCHA; only Oracle has
+# an adapter. iCIMS has one, but it stops before Apply on purpose (robots.txt keeps clients out of
+# its sign-in), and Taleo's stops at its sign-in because Teky makes no Taleo accounts yet. A
+# company site with no known system still goes to the generic adapter.
 UNFILLABLE = frozenset(
     {
         AtsProvider.ICIMS,

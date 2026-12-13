@@ -24,6 +24,7 @@ from teky.apply.adapters.oracle import (
     ORACLE_REFUSED,
     ORACLE_TERMS,
 )
+from teky.apply.adapters.taleo import taleo_account, taleo_unknown
 from teky.apply.adapters.workday import STEP_SEPARATOR, WORKDAY_BUSY
 from teky.apply.adapters.workday_account import ALREADY_APPLIED, SIGN_IN_FAILED, VERIFY_EMAIL
 from teky.db.models import Application, Event, JobSourceRecord, PreparedForm
@@ -101,6 +102,8 @@ WHEN = datetime(2026, 11, 16, 12, 0, tzinfo=UTC)
         ("page", SIGN_IN_FAILED, "", Kind.POLICY),
         ("page", POSTING_CLOSED, "", Kind.POLICY),
         ("page", ICIMS_SIGN_IN, "", Kind.POLICY),
+        ("page", taleo_account("textron.taleo.net"), "", Kind.POLICY),
+        ("page", taleo_unknown("textron.taleo.net"), "", Kind.MECHANICAL),
         ("page", ORACLE_EMAIL_GATE, "", Kind.POLICY),
         ("page", ORACLE_TERMS, "", Kind.POLICY),
         ("page", ORACLE_REFUSED, "", Kind.POLICY),

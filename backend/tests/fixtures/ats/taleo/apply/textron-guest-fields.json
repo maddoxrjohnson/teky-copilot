@@ -1,0 +1,52 @@
+{
+ "captured": "2026-12-13 14:47 ET, look-only (one click from login.jsf, nothing typed)",
+ "url_after_click": "https://textron.taleo.net/careersection/iam/accessmanagement/login.jsf (POST)",
+ "title": "Apply as Guest",
+ "fields": [
+  {
+   "type": "text",
+   "id": "dialogTemplate-dialogForm-email",
+   "label": "Email Address . Required",
+   "maxlength": "255",
+   "autocomplete": "off"
+  },
+  {
+   "type": "button",
+   "id": "dialogTemplate-dialogForm-niceCommandButton_continue",
+   "value": "Continue"
+  },
+  {
+   "type": "button",
+   "id": "dialogTemplate-dialogForm-niceCommandButton_cancel",
+   "value": "Cancel"
+  }
+ ],
+ "hidden": [
+  "dialogTemplate-dialogFormvmVSIds",
+  "dialogTemplate-dialogForm:flowHeader:ftlstate",
+  "dialogTemplate-dialogForm:flowHeader:cshtstate",
+  "dialogTemplate-dialogForm:flowHeader:Logged",
+  "iniurl.src",
+  "dialogTemplate-dialogForm:flowHeader:ISWLDMessage",
+  "dialogTemplate-dialogForm:flowHeader:expiredSessionUrl",
+  "dialogTemplate-dialogForm-j_id_id2pc6",
+  "dialogTemplate-dialogForm-j_id_id3pc6",
+  "javax.faces.ViewState",
+  "stateSavers",
+  "jsfCmdId",
+  "bookmarkURLHF",
+  "tz",
+  "dialogTemplate-dialogForm",
+  "langDirection",
+  "vmAction",
+  "bookmarkNameHF",
+  "tno",
+  "jsfCmdParams",
+  "portal",
+  "lang",
+  "csrftoken",
+  "redirectionURI"
+ ],
+ "captcha_markers": [],
+ "iframes": []
+}

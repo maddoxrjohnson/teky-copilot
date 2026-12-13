@@ -1,0 +1,87 @@
+{
+ "captured": "2026-12-13 14:47 ET, look-only (one click from login.jsf, nothing typed)",
+ "url_after_click": "https://textron.taleo.net/careersection/iam/accessmanagement/login.jsf (POST)",
+ "title": "New User Registration",
+ "fields": [
+  {
+   "type": "text",
+   "id": "dialogTemplate-dialogForm-userName",
+   "label": "User Name . Required",
+   "maxlength": "255",
+   "autocomplete": "off"
+  },
+  {
+   "type": "password",
+   "id": "dialogTemplate-dialogForm-password",
+   "label": "Password . Required",
+   "maxlength": "60",
+   "autocomplete": "off"
+  },
+  {
+   "type": "password",
+   "id": "dialogTemplate-dialogForm-passwordConfirm",
+   "label": "Re-enter Password . Required",
+   "maxlength": "60",
+   "autocomplete": "off"
+  },
+  {
+   "type": "text",
+   "id": "dialogTemplate-dialogForm-email",
+   "label": "Email Address . Required",
+   "maxlength": "255",
+   "autocomplete": "off"
+  },
+  {
+   "type": "text",
+   "id": "dialogTemplate-dialogForm-emailConfirm",
+   "label": "Re-enter Email Address . Required",
+   "maxlength": "255",
+   "autocomplete": "off"
+  },
+  {
+   "type": "button",
+   "id": "dialogTemplate-dialogForm-defaultCmd",
+   "value": "Register"
+  },
+  {
+   "type": "button",
+   "id": "dialogTemplate-dialogForm-cancel",
+   "value": "Cancel"
+  }
+ ],
+ "hidden": [
+  "dialogTemplate-dialogFormvmVSIds",
+  "dialogTemplate-dialogForm:flowHeader:ftlstate",
+  "dialogTemplate-dialogForm:flowHeader:cshtstate",
+  "dialogTemplate-dialogForm:flowHeader:Logged",
+  "iniurl.src",
+  "dialogTemplate-dialogForm:flowHeader:ISWLDMessage",
+  "dialogTemplate-dialogForm:flowHeader:expiredSessionUrl",
+  "dialogTemplate-dialogForm-j_id_id8pc6",
+  "dialogTemplate-dialogForm:cookieenable",
+  "dialogTemplate-dialogForm:json",
+  "dialogTemplate-dialogForm:hmac",
+  "dialogTemplate-dialogForm:jobcode",
+  "dialogTemplate-dialogForm:context",
+  "dialogTemplate-dialogForm:apikey",
+  "javax.faces.ViewState",
+  "stateSavers",
+  "jsfCmdId",
+  "bookmarkURLHF",
+  "tz",
+  "dialogTemplate-dialogForm",
+  "langDirection",
+  "vmAction",
+  "userName",
+  "password",
+  "bookmarkNameHF",
+  "tno",
+  "jsfCmdParams",
+  "portal",
+  "lang",
+  "csrftoken",
+  "redirectionURI"
+ ],
+ "captcha_markers": [],
+ "iframes": []
+}

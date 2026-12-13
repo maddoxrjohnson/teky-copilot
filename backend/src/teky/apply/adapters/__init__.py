@@ -13,6 +13,7 @@ from teky.apply.adapters.generic import GenericAdapter
 from teky.apply.adapters.ibm import IbmAdapter, SignIns
 from teky.apply.adapters.icims import IcimsAdapter
 from teky.apply.adapters.oracle import OracleAdapter
+from teky.apply.adapters.taleo import TaleoAdapter
 from teky.apply.adapters.workday import Accounts, WorkdayAdapter
 from teky.apply.adapters.workday_account import WORKDAY_ACCOUNT
 from teky.apply.browser import pause
@@ -35,6 +36,7 @@ __all__ = [
     "OracleAdapter",
     "SignIns",
     "SubmitResult",
+    "TaleoAdapter",
     "WorkdayAdapter",
     "adapter_for",
 ]
@@ -46,6 +48,7 @@ _BOARDS: tuple[type[GenericAdapter], ...] = (
     EightfoldAdapter,
     IcimsAdapter,
     OracleAdapter,
+    TaleoAdapter,
 )
 
 

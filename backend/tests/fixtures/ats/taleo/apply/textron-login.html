@@ -1,0 +1,555 @@
+
+<!DOCTYPE html
+     PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN"
+     "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+
+
+
+
+
+
+
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+
+
+
+
+	<style> html{display : none ; } </style>
+
+
+	<script type="text/javascript">
+<!--
+
+	 	window.history.forward(1);
+		if( self == top ) { document.documentElement.style.display = 'block' ; } else { top.location = self.location ; }
+
+// -->
+</script>
+<html lang="en"><head title="Applicant Login" profile="http://www.w3.org/2005/10/profile"><link rel="icon" type="image/vnd.microsoft.icon" href="/careersection/favicon.jss" /><link rel="shortcut icon" type="image/vnd.microsoft.icon" href="/careersection/favicon.jss" /><meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
+<meta http-equiv="Content-Script-Type" content="text/javascript" />
+<meta http-equiv="Content-Style-Type" content="text/css" />
+<title>Applicant Login</title>
+
+<script type="text/javascript">
+<!--
+var contextPath_ = "\/careersection";
+var buildVersion_ = "2026PRD.1.6.9.3.0";
+var useVerStatFiles_ = true;
+var tocPage_ = "\/careersection\/index.jsf";
+var sessionTimeoutUrl_ = "\/careersection\/textron\/jobsearch.ftl?lang=en";
+var messagesResGroupId_ = "992";
+var  richTextComponentResURL = "\/careersection\/UIResourceScript.jss?progId=richTextComponentRes&i=3998682&l=en";
+
+// -->
+</script>
+<script type="text/javascript" src="/careersection/2026PRD.1.6.9.3.0/akira/pub/js/akira-corec.js"></script>
+<link rel="stylesheet" type="text/css" href="/careersection/2026PRD.1.6.9.3.0/css/careersection_all.css" />
+<link rel="stylesheet" type="text/css" href="/careersection/2026PRD.1.6.9.3.0/UIStyleSheet.dcss?styleSheet=FTLTextron+Theme+-+5%2F9%2F12&amp;timestamp=1797183917611" /><link rel="stylesheet" type="text/css" href="/careersection/2026PRD.1.6.9.3.0/UIStyleSheet.dcss?styleSheet=FTLTextron+Theme+-+5%2F9%2F12&amp;timestamp=1797183917611" /><script type="text/javascript" src="/careersection/UIResourceScript.jss?progId=AccessibilityRes&amp;i=564090&amp;l=en"></script>
+<script type="text/javascript" src="/careersection/UIResourceScript.jss?progId=monthsRes&amp;i=265979&amp;l=en"></script>
+<script type="text/javascript" src="/careersection/UIResourceScript.jss?progId=monthsAbbrRes&amp;i=266197&amp;l=en"></script>
+<script type="text/javascript" src="/careersection/UIResourceScript.jss?progId=weekDaysRes&amp;i=265273&amp;l=en"></script>
+<script type="text/javascript" src="/careersection/UIResourceScript.jss?progId=weekDaysAbbrRes&amp;i=265419&amp;l=en"></script>
+<script type="text/javascript" src="/careersection/UIResourceScript.jss?progId=calendarRes&amp;i=261641&amp;l=en"></script>
+<script type="text/javascript" src="/careersection/UIResourceScript.jss?progId=calloutRes&amp;i=2899409&amp;l=en"></script>
+<script type="text/javascript" src="/careersection/UIResourceScript.jss?progId=securityRes&amp;i=992&amp;l=en"></script>
+<script type="text/javascript" src="/careersection/2026PRD.1.6.9.3.0/akira/pub/js/calendar-resources.js"></script>
+<script type="text/javascript" src="/careersection/2026PRD.1.6.9.3.0/js/common/jquery.min.js"></script>
+
+<script type="text/javascript">
+<!--
+var csrftoken="masked-anonymous-csrftoken";
+// -->
+</script>
+<title>Find a Career - Textron</title><link rel="stylesheet" href="/careersection/theme/20011601/1138253319034/en/theme/css/style.css" type="text/css"></link><link rel="stylesheet" href="/careersection/theme/20011601/1138253319034/en/theme/css/extension.css" type="text/css"></link><meta name="description" content="Mobile"></meta><meta name="keywords" content="Mobile"></meta><meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no"></meta></head>
+<body dir="ltr"><div class="main_holder">
+			<form id="dialogTemplate-dialogForm" method="post" action="/careersection/iam/accessmanagement/login.jsf" enctype="application/x-www-form-urlencoded"><input type="hidden" id="dialogTemplate-dialogFormvmVSIds" name="dialogTemplate-dialogFormvmVSIds" value="H4sIAAAAAAAAAFvzloG1hEFCPzmxKDW1qDg1uSQzP08/My8ltUIvqzitEgDUAUy9IAAAAA==" />
+<span class="accessmanagement"><span class="masterbody"><input id="dialogTemplate-dialogForm:flowHeader:ftlstate" type="hidden" name="dialogTemplate-dialogForm:flowHeader:ftlstate" /><input id="dialogTemplate-dialogForm:flowHeader:cshtstate" type="hidden" name="dialogTemplate-dialogForm:flowHeader:cshtstate" /><input id="dialogTemplate-dialogForm:flowHeader:Logged" type="hidden" name="dialogTemplate-dialogForm:flowHeader:Logged" value="false" />
+
+
+
+
+
+
+
+
+	<input type="hidden" name="iniurl.src" value="" />
+
+    <script type="text/javascript" src="/careersection/2026PRD.1.6.9.3.0/js/mobile.js"></script>
+<script type="text/javascript" src="/careersection/2026PRD.1.6.9.3.0/js/integration/iframes_communication.js"></script>
+<script type="text/javascript" src="/careersection/2026PRD.1.6.9.3.0/js/integration/candidate_data_handler.js"></script>
+<script type="text/javascript">
+<!--
+
+        function crossFrameScripting()
+        {
+	    	// TT#157678 - Prevent Frame usage. (esamson)
+	    	//if (AgentUtils.isIE)
+	    	//{
+                try
+                {
+                    if(self.document.domain.toString() != top.document.domain.toString())
+                    {
+                        throw "Access is denied";
+                    }
+                }
+                catch(exc)
+                {
+                    if (top != self)
+                    {
+                        top.location=self.location;
+                    }
+                }
+			//}
+			// /TT#157678 - Prevent Frame usage. (esamson)
+        }
+
+// -->
+</script>
+<script type="text/javascript">crossFrameScripting()</script><script type="text/javascript">
+<!--
+
+			$(document).ready(function() {
+					window.setTimeout(function() {
+						$('.skype_pnh_container').html('');
+						$('.skype_pnh_print_container').removeClass('skype_pnh_print_container');
+					}, 500);
+				});
+
+// -->
+</script>
+<script type="text/javascript">
+<!--
+
+            function sendUIMessage2(msg)
+            {
+              if (!document.createElement)
+              {
+                return true;
+              }
+
+              // Notify our Flex app to keep the http feedback in sync
+              if (AKCore.mainFlexControlId_ != null)
+              {
+                  var flexObject = document.getElementById(AKCore.mainFlexControlId_);
+                  if (flexObject && flexObject.notifyFlexUIMessage)
+                  {
+                      flexObject.notifyFlexUIMessage(msg);
+                  }
+              }
+              var url = contextPath_ + "/UIMessageReceiver.jss?msg=" + msg;
+              if (!msgSenderIFrame_ && document.createElement)
+              {
+                // create the IFrame and assign a reference to the
+                // object to our global variable msgSenderIFrame_.
+                // this will only happen the first time
+                // sendUIMessage2() is called
+               try
+               {
+                  var tempIFrame=document.createElement('iframe');
+                  tempIFrame.setAttribute('id','RSIFrame');
+                  tempIFrame.style.border='0';
+                  tempIFrame.style.width='0';
+                  tempIFrame.style.height='0';
+                  tempIFrame.style.display='none';
+                  tempIFrame.style.visibility='hidden';
+                  tempIFrame.title='';
+                  tempIFrame.src = url;
+                  msgSenderIFrame_ = document.body.appendChild(tempIFrame);
+
+                  if (document.frames)
+                  {
+                    // this is for IE5 Mac, because it will only
+                    // allow access to the document object
+                    // of the IFrame if we access it through
+                    // the document.frames array
+                    msgSenderIFrame_ = document.frames['RSIFrame'];
+                  }
+                }
+                catch(exception)
+                {
+                  // This is for IE5 PC, which does not allow dynamic creation
+                  // and manipulation of an iframe object. Instead, we'll fake
+                  // it up by creating our own objects.
+                  iframeHTML='\<iframe id="RSIFrame" title="" style="';
+                  iframeHTML+='border:0;';
+                  iframeHTML+='width:0;';
+                  iframeHTML+='height:0;';
+                  iframeHTML+='display:none;';
+                  iframeHTML+='visibility:hidden;';
+                  iframeHTML+='"><\/iframe>';
+                  document.body.innerHTML+=iframeHTML;
+                  msgSenderIFrame_ = {};
+                  msgSenderIFrame_.document = {};
+                  msgSenderIFrame_.document.location = {};
+                  msgSenderIFrame_.document.location.iframe = document.getElementById('RSIFrame');
+                  msgSenderIFrame_.document.location.replace = function(location) {
+                    this.iframe.src = location;
+                  }
+                }
+              }
+
+              if (navigator.userAgent.indexOf('Gecko') != -1
+                  && !msgSenderIFrame_.contentDocument)
+              {
+                // we have to give NS6 a fraction of a second
+                // to recognize the new IFrame
+                var func = "sendUIMessage2('" + url + "')";
+                setTimeout(func, 10);
+                return false;
+              }
+
+              var iFrameDoc = getIFrameDoc(msgSenderIFrame_);
+
+              if (iFrameDoc == null)
+              {
+                return true;
+              }
+              iFrameDoc.location.replace(url);
+              return false;
+            }
+
+
+        function onUnload(pEvent)
+        {
+            logViewInfo("unload");
+            // Invalidate the session when leaving the domain.
+            var ourForm = document.jsfForm();
+                // Invalidate the session when the window is explicitely closed.
+                var altUrl = ourForm['esmurl'];
+
+            // Invalidate the session when leaving the domain.
+                var isLogged = findElementsEndingWithId(document, "Logged", null, true)[0];
+
+                if (ourForm && ourForm['akPBISWLD'] && !ourForm['akPBISWLD'].dontcheckdomain && leavingDomain_ && isLogged.value == "true")
+            {
+                invalidateSession();
+
+                    if (altUrl != null)
+                    {
+                      var tempIFrame=document.createElement('iframe');
+                      tempIFrame.setAttribute('id','RSIFrame');
+                      tempIFrame.style.border='0';
+                      tempIFrame.style.width='0';
+                      tempIFrame.style.height='0';
+                      tempIFrame.style.display='none';
+                      tempIFrame.style.visibility='hidden';
+                      tempIFrame.title='';
+                      tempIFrame.src = altUrl.value;
+                      document.body.appendChild(tempIFrame);
+                    }
+            }
+        }
+
+// -->
+</script>
+<script type="text/javascript">
+<!--
+
+		function redirectSession()
+		{
+			var expiredSessionUrl = findElementsEndingWithId(document, "expiredSessionUrl", null, true)[0];
+    		window.location = contextPath_ + expiredSessionUrl.value;
+		}
+
+// -->
+</script>
+<script type="text/javascript">
+<!--
+
+
+            function addEvent(el, evname, func)
+            {
+                if (el.attachEvent) { // IE
+                    el.attachEvent("on" + evname, func);
+                } else if (el.addEventListener) { // Gecko / W3C
+                    el.addEventListener(evname, func, true);
+                } else {
+                    el["on" + evname] = func;
+                }
+            }
+
+            function moveSkipNavToTop()
+            {
+                var skipNavObj = findElementsEndingWithId(document, "gotoContent", null, true)[0];
+
+                if (skipNavObj)
+                {
+                    skipNavObj.parentNode.removeChild(skipNavObj);
+                    document.body.insertBefore(skipNavObj, document.body.firstChild);
+                }
+            }
+
+            addEvent(window, "load", moveSkipNavToTop);
+
+
+			/**
+			 * This method is used to find all H1, H2, H3, H4, H5 and H6 Tags in a HTML Page and if a Tag is empty,
+			 * it is removed from the DOM Tree for accessibility reason.
+			 *
+			 * @since TT149196
+			 * @author esamson
+			 */
+			function removeEmptyHeading()
+			{
+				for (var i = 1; i <= 6; i++)
+				{
+					var headings = document.getElementsByTagName("h" + i.toString());
+					if (headings)
+					{
+				    	for (var hi = 0; hi < headings.length; hi++)
+					    {
+							var heading = headings[hi];
+
+							if (heading)
+							{
+								var text;
+
+								if (document.all)
+								{
+									// IE.
+									text = heading.innerText;
+								}
+								else
+								{
+									// FireFox.
+									text = heading.textContent;
+								}
+
+								// IE and FireFox have different representations of an empty content.
+								if (text == "" || text == " ")
+								{
+									heading.parentNode.removeChild(heading);
+									// "headings" variable is an array, so when 1 node is removed from the Dom Tree,
+									// the array is updated too.  So to avoid the next Tag to not be validated, we
+									// decrement the iterator counter for each element removed.
+									hi--;
+								}
+							}
+				        }
+					}
+				}
+			}
+
+			addEvent(window, "load", removeEmptyHeading);
+
+
+            function unloadMess()
+            {
+                var mess =  "";
+
+                // Invalidate the session when leaving the domain.
+                var ourForm = document.jsfForm();
+
+                var isLogged = findElementsEndingWithId(document, "Logged", null, true)[0];
+
+                if (ourForm && ourForm['akPBISWLD'] && !ourForm['akPBISWLD'].dontcheckdomain && leavingDomain_ && isLogged.value == "true" && !sessionExpired)
+                {
+                    var field = findElementsEndingWithId(document, "ISWLDMessage", null, true)[0];
+
+                    if (field)
+                    {
+                        return field.value;
+                    }
+                }
+
+                return;
+            }
+
+            addEvent(window, "beforeunload", unloadMess);
+
+
+// -->
+</script>
+<a id="dialogTemplate-dialogForm-flowHeader-gotoContent" href="#mainContent" onclick="handleOutputLinkClick(event);" class="hidden-audible" onblur="addClass(this, 'hidden-audible');" onfocus="removeClass(this, 'hidden-audible');">Go to the main content section.</a><span class="headersection"><span class="box"><span class="boxtop"><span class="boxb1-top"></span><span class="boxb2-top"></span><span class="boxb3-top"></span><span class="boxb4-top"></span></span></span><input id="dialogTemplate-dialogForm:flowHeader:ISWLDMessage" type="hidden" name="dialogTemplate-dialogForm:flowHeader:ISWLDMessage" /><input id="dialogTemplate-dialogForm:flowHeader:expiredSessionUrl" type="hidden" name="dialogTemplate-dialogForm:flowHeader:expiredSessionUrl" value="/careersection/textron/jobsearch.ftl?lang=en" /><span class="headerpanel"><span style="display: block; overflow: hidden;"><span class="userpanel leftpanel"><span class="username">Welcome. You are not signed in.</span><span class="hidden-audible">&nbsp;</span></span><span class="hidden-audible"  aria-hidden="true"> | </span><span class="rightpanel"><span class="metapanel"><span class="metagrouppanel"><span class="metalink"></span></span><span class="metapanel"></span></span></span><span class="clearpanel"></span></span>
+
+
+
+
+            <ul class='linkpanel'>
+
+
+	                <li class='link' id='jobSearchTabActionS'>
+	                    <span class="magnifierimg"></span><span class="grouplink"><a id="dialogTemplate-dialogForm-flowHeader-jobSearchTabAction" href="#" title="Go to the section Job Search" onclick="if (!event) {event = window.event;}cmdSubmit('dialogTemplate-dialogForm','dialogTemplate-dialogForm-flowHeader-jobSearchTabAction',null, null, true);return taleo.core.event.setAndReturnFalse(event);">Job Search</a></span>
+
+	                </li>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+            </ul>
+
+
+        </span><span class="link2panel"><span class="spacerlink2panel"></span></span></span><span id="dialogTemplate-dialogForm-masterbody" class="mainsection"><a href="#" id="dialogTemplate-dialogForm-j_id_id9pc2" name="mainContent" class="hidden-audible" tabIndex="-1">Beginning of the main content section.</a>
+<script type="text/javascript" src="/careersection/2026PRD.1.6.9.3.0/iam/js/iamuser.js"></script>
+<input id="dialogTemplate-dialogForm:login:cookieenable" type="hidden" name="dialogTemplate-dialogForm:login:cookieenable" /><span style="display:block;"><span class="block-main-border-fix"><span class="page-header"><span id="dialogTemplate-dialogForm-login-pageHeaderLoginSubView-pageHeaderSubView-pageHeaderImage" class="logoLoginLarge"></span><span id="dialogTemplate-dialogForm-login-pageHeaderLoginSubView-pageHeaderSubView-pageHeaderAction" class="page-header-action"><h1 class="page-heading-header-title"><span id="dialogTemplate-dialogForm-login-pageHeaderLoginSubView-pageHeaderSubView-pageHeaderTitleText">Applicant Login</span><span class="hidden-audible">&nbsp;</span></h1></span><span id="dialogTemplate-dialogForm-login-pageHeaderLoginSubView-pageHeaderSubView-pageHeaderText" class="page-header-text"><p style="margin-top: 0px; margin-bottom: 0px;"><span style="font-family:arial"><span style="font-size:1em">To complete an application or access your account, follow the instructions below:&nbsp;</span></span></p>
+<ul>
+<li>
+<div style="margin-top: 0px; margin-bottom: 0px;"><strong>Textron employees:</strong> Please apply&nbsp;through &quot;Job Finder&quot;&nbsp;on Textron&#39;s Intranet site, <a href="http://myeric.textron.com/" rel="external"><em>MyERIC</em>&nbsp;</a>from a personal device or <em>ERIC</em>&nbsp;from&nbsp;the Textron network</div>
+</li>
+<li>
+<div style="margin-top: 0px; margin-bottom: 0px;"><strong>Returning applicants:</strong> To update your&nbsp;existing account,&nbsp;enter your <em>User Name</em> and <em>Password</em> in the fields below and click &quot;Login&quot;.</div>
+</li>
+<li>
+<div style="margin-top: 0px; margin-bottom: 0px;"><strong>First-time applicants</strong>:&nbsp;Select&nbsp;&quot;Create a New Account&quot; below and follow the instruction to create a new account.</div>
+</li>
+<li>
+<div style="margin-top: 0px; margin-bottom: 0px;"><strong>Registration Privacy Policy</strong></div>
+<ul>
+<li>
+<div style="margin-top: 0px; margin-bottom: 0px;">During registration a user is required to provide an email address and create a password. The email address provided is stored by Textron for a period of 6 months in order for users to access their account and search for jobs, however, is not further processed or shared unless a user submits a job application and separately agrees to further processing of the Personal Data provided in connection with such job application.</div>
+</li>
+<li>
+<div style="margin-top: 0px; margin-bottom: 0px;">A user may request the information they provided during registration be deleted by contacting recruiter@example.com, however, the user would have to create a new registration at a later time should they want to access the applicant website.</div>
+</li>
+</ul>
+</li>
+</ul>
+<p style="margin-top: 0px; margin-bottom: 0px;"><span style="font-family:arial"><span style="font-size:1em">&nbsp;</span></span></p></span><span class="hidden-audible">&nbsp;</span></span>&nbsp;<span class="entity-mandatory-field">Mandatory fields are marked with an asterisk.</span><span class="hidden-audible">&nbsp;</span></span></span><span style="display:block;"><span class="block-main-border-fix-responsive-linkedin"><span class="squared-border-linkedin"><span class="squared-border-linkedin-backgroundImage"></span><span class="squared-border-linkedin1"></span><span class="squared-border-linkedin2"></span><span class="squared-border-linkedin3"></span><span class="squared-border-linkedin4"></span><span class="squared-border-linkedin-content"><span class="subtitle">Returning user</span><span class="hidden-audible">&nbsp;</span><table id="dialogTemplate-dialogForm:login:main-layout-table" cellpadding="0" cellspacing="0" width="100%">
+<tbody>
+<tr>
+<td class="dialog-columns-linkedin"><span class="dialog-section"><label for="dialogTemplate-dialogForm-login-name1" class="entity-label" title="The field User Name is mandatory."><img class="iam-entity-label-mandatory" alt="" src="/careersection/2026PRD.1.6.9.3.0/images/i_red_star.gif" />User Name<span class="hidden-audible">.&nbsp;</span><span class="hidden-audible">Required</span></label><input id="dialogTemplate-dialogForm-login-name1" type="text" name="dialogTemplate-dialogForm-login-name1" autocomplete="off" maxlength="255" onkeypress="execDefaultCmdOnEnterKeyPress(event);" style="width: 100%;max-width: 226px;" /></span><label for="dialogTemplate-dialogForm-login-password" class="entity-label" style="padding-top:10px" title="The field Password is mandatory."><img class="iam-entity-label-mandatory" alt="" src="/careersection/2026PRD.1.6.9.3.0/images/i_red_star.gif" />Password<span class="hidden-audible">.&nbsp;</span><span class="hidden-audible">Required</span></label><input id="dialogTemplate-dialogForm-login-password" type="password" name="dialogTemplate-dialogForm-login-password" autocomplete="off" value="" maxlength="60" onkeypress="execDefaultCmdOnEnterKeyPress(event);" style="width: 100%;max-width: 226px;" /><span class="button-group-linkedin-with-paddingbottom"><input type="button" id="dialogTemplate-dialogForm-login-defaultCmd" title="Log in to the system" onclick="if (!event) {event = window.event;}cmdSubmit('dialogTemplate-dialogForm','dialogTemplate-dialogForm-login-defaultCmd','secureSubmit(\&quot;iamSecuredLogin.jss\&quot;)', null, true);return taleo.core.event.setAndReturnFalse(event);" class="nav-btn" value="Login" /></span><span class="iam-link-small-no-text-decoration"><a id="dialogTemplate-dialogForm-login-forgotUsernameLinkBottom" href="/careersection/iam/accessmanagement/forgotUsername.jsf?redirectionURI=https%3A%2F%2Ftextron.taleo.net%2Fcareersection%2Ftextron%2Fjobapply.ftl%3Fjob%3D342688%26lang%3Den" onclick="handleOutputLinkClick(event);" style="display:block;padding-bottom:10px;" title="Access the forgotten user name instructions page">FORGOT YOUR USERNAME?</a></span><span class="iam-link-small-no-text-decoration"><a id="dialogTemplate-dialogForm-login-forgotPasswordLinkBottom" href="/careersection/iam/accessmanagement/forgotPasswordAccessCode.jsf?redirectionURI=https%3A%2F%2Ftextron.taleo.net%2Fcareersection%2Ftextron%2Fjobapply.ftl%3Fjob%3D342688%26lang%3Den" onclick="handleOutputLinkClick(event);" style="display:block;padding-bottom:10px;" title="Access the forgotten password instructions page">FORGOT YOUR PASSWORD?</a></span></td>
+</tr>
+</tbody>
+</table>
+
+						<hr style="margin: 0 15px 10px 0;">
+					<span class="subtitle">Don’t have an account?</span><span class="hidden-audible">&nbsp;</span><table id="dialogTemplate-dialogForm:login:newusertable" width="100%">
+<tbody>
+<tr>
+<td class="dialog-columns-login-buttonpanel"><input type="button" id="dialogTemplate-dialogForm-login-register" title="Access the registration page" onclick="if (!event) {event = window.event;}cmdSubmit('dialogTemplate-dialogForm','dialogTemplate-dialogForm-login-register',null, null, true);return taleo.core.event.setAndReturnFalse(event);" class="nav-btn button-group-margin-styling" value="Create a New Account" /><input type="button" id="dialogTemplate-dialogForm-login-guestapply" title="Access the Apply as Guest" onclick="if (!event) {event = window.event;}cmdSubmit('dialogTemplate-dialogForm','dialogTemplate-dialogForm-login-guestapply',null, null, true);return taleo.core.event.setAndReturnFalse(event);" class="nav-btn button-group-margin-styling2" value="Apply as Guest" /></td>
+</tr>
+</tbody>
+</table>
+</span></span></span><script type="text/javascript">
+<!--
+
+				function OnLoad()
+				{
+				var errorIAMDiv = document.getElementById('errorIAM');
+				if(errorIAMDiv) {
+				setTimeout(function() { errorIAMDiv.focus() }, 1000);
+				} else {
+				focusOnElement('name1');
+				}
+				}
+
+				addEvent(window, "load", OnLoad);
+
+// -->
+</script>
+</span><span style="display:block;"><span class="block-main-border-fix-responsive-linkedin"><span class="squared-border-linkedin"><span class="squared-border-linkedin-backgroundImage"></span><span class="squared-border-linkedin1"></span><span class="squared-border-linkedin2"></span><span class="squared-border-linkedin3"></span><span class="squared-border-linkedin4"></span><span class="squared-border-linkedin-content"><span class="subtitle">Use your profile data to apply</span><span class="hidden-audible">&nbsp;</span><input id="dialogTemplate-dialogForm:login:json" type="hidden" name="dialogTemplate-dialogForm:login:json" /><input id="dialogTemplate-dialogForm:login:hmac" type="hidden" name="dialogTemplate-dialogForm:login:hmac" /><input id="dialogTemplate-dialogForm:login:jobcode" type="hidden" name="dialogTemplate-dialogForm:login:jobcode" value="342688" /><input id="dialogTemplate-dialogForm:login:context" type="hidden" name="dialogTemplate-dialogForm:login:context" value="urn:li:organization:3335" /><input id="dialogTemplate-dialogForm:login:apikey" type="hidden" name="dialogTemplate-dialogForm:login:apikey" value="masked-linkedin-apikey" /><a id="dialogTemplate-dialogForm-login-linkedinbutton" href="#" role="button" style="display:none" onclick="if (!event) {event = window.event;}cmdSubmit('dialogTemplate-dialogForm','dialogTemplate-dialogForm-login-linkedinbutton',null, null, true);return taleo.core.event.setAndReturnFalse(event);" class="nav-btn"><span class="nav-btn2"><span class="nav-btn3"><span class="nav-btn4"><span class="nav-btn5">linkedinbutton</span></span></span></span></a><table id="dialogTemplate-dialogForm:login:linkedintable" cellpadding="0" cellspacing="0" width="100%">
+<tbody>
+<tr>
+<td class="dialog-columns-linkedin">
+					<div id="linkedinview" style="margin: 0 auto;">
+						<script type="text/javascript">
+							var apikey = findElementsEndingWithId(window.document.jsfForm(),'apikey',null,true)[0].value;
+
+							var widgetScript = document.createElement('script');
+							widgetScript.setAttribute('type', 'text/javascript');
+							widgetScript.setAttribute('src', 'https://platform.linkedin.com/xdoor/scripts/in.js');
+							widgetScript.textContent='api_key: '+apikey+'\nextensions:AwliWidget@https://www.linkedin.com/talentwidgets/extensions/apply-with-linkedin-widget-v3';
+							document.getElementById("linkedinview").appendChild(widgetScript);
+
+							var script = document.createElement('script');
+							var jobcode = findElementsEndingWithId(window.document.jsfForm(),'jobcode',null,true)[0].value;
+							var context = findElementsEndingWithId(window.document.jsfForm(),'context',null,true)[0].value;
+
+							script.setAttribute('type', 'IN/AwliWidget');
+							script.setAttribute('data-company-job-code',jobcode);
+							script.setAttribute('data-integration-context',context);
+							script.setAttribute('data-mode','BUTTON_DATA');
+							script.setAttribute('data-callback-method','onProfileData');
+							script.setAttribute('data-allow-sign-in','true');
+							document.getElementById("linkedinview").appendChild(script);
+						</script>
+					</div>
+					<script>
+						function onProfileData(profileData,signaturevalue)
+						{
+							findElementsEndingWithId(window.document.jsfForm(),'json',null,true)[0].value=JSON.stringify(profileData);
+							findElementsEndingWithId(window.document.jsfForm(),'hmac',null,true)[0].value=signaturevalue;
+							findElementsEndingWithId(null,"linkedinbutton",null,true)[0].click();
+						}
+					</script>
+
+				</td>
+</tr>
+</tbody>
+</table>
+</span></span></span></span><span class="block-main-border-fix-responsive-linkedin"><span class="squared-border-linkedin"><span class="squared-border-linkedin-backgroundImage"></span><span class="squared-border-linkedin1"></span><span class="squared-border-linkedin2"></span><span class="squared-border-linkedin3"></span><span class="squared-border-linkedin4"></span><span class="squared-border-linkedin-content"><span class="subtitle">Use a sign-in partner</span><span class="hidden-audible">&nbsp;</span><table class="table-columns-openid" cellpadding="0px" cellspacing="15px" style="padding-bottom:20px;">
+<tbody>
+<tr>
+<td><span class="dialog-columns-openid-link" style="padding-top:0px;"><a href="#" title="Use your Yahoo! account information to login" onclick="if (!event) {event = window.event;}cmdSubmit('dialogTemplate-dialogForm','dialogTemplate-dialogForm-login-j_id_id118pc6-0-j_id_id121pc6',null, null, true);return taleo.core.event.setAndReturnFalse(event);"><span class="dialog-columns-openid-link-size-linkedin" style="background: url('/careersection/2026PRD.1.6.9.3.0/iam/images/openid/i_medium_yahoo_logo.gif'); no-repeat;"></span></a></span></td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table>
+</span></span></span><script type="text/javascript">
+<!--
+
+			function cookieenable()
+			{
+			var cookieEnabled=(navigator.cookieEnabled)? true : false;
+			if (typeof navigator.cookieEnabled=="undefined" && !cookieEnabled){
+			document.cookie="testcookie";
+			cookieEnabled=(document.cookie.indexOf("testcookie")!=-1)? true : false;
+			}
+			findElementsEndingWithId(window.document.jsfForm(),'cookieenable',null,true)[0].value=cookieEnabled;
+			if(cookieEnabled)
+			{
+			var cookieErrorMessagePanelRef = findElementsEndingWithId(window.document.jsfForm(),'cookieErrorMessage',null,true)[0];
+			if(typeof cookieErrorMessagePanelRef != "undefined")
+			cookieErrorMessagePanelRef.style.display = "none";
+			}
+			}
+			window.onload=cookieenable;
+
+// -->
+</script>
+</span></span></span><input type="hidden" name="javax.faces.ViewState" id="javax.faces.ViewState" value="masked-anonymous-viewstate" autocomplete="off" /><input type="hidden" id="stateSavers" name="stateSavers" value="H4sIAAAAAAAAAFvzloG1uIhBLiuxLFGvtCQzR885PycnNbkkMz+vWMU1t6CkMji1RPRrkewW5tMaTAwMFQWVADrPGpc0AAAA" />
+<input type="hidden" id="jsfCmdId" name="jsfCmdId" />
+<input type="hidden" id="bookmarkURLHF" name="bookmarkURLHF" value="https://textron.taleo.net/careersection/iam/accessmanagement/login.jsf?fromSSOConfigurationWizard=null&amp;wizardSavedState=null&amp;portal=null&amp;redirectionURI=https://textron.taleo.net/careersection/textron/jobapply.ftl?job=342688&amp;lang=en&amp;accountExists=null" />
+<input type="hidden" id="tz" name="tz" />
+<input type="hidden" id="dialogTemplate-dialogForm" name="dialogTemplate-dialogForm" value="dialogTemplate-dialogForm" />
+<input type="hidden" id="langDirection" name="langDirection" value="ltr" />
+<input type="hidden" id="vmAction" name="vmAction" />
+<input type="hidden" id="bookmarkNameHF" name="bookmarkNameHF" value="Applicant Login" />
+<input type="hidden" id="tno" name="tno" value="0" />
+<input type="hidden" id="jsfCmdParams" name="jsfCmdParams" />
+<input type="hidden" id="portal" name="portal" />
+<input type="hidden" id="lang" name="lang" value="en" />
+<input type="hidden" id="csrftoken" name="csrftoken" value="masked-anonymous-csrftoken" />
+<input type="hidden" id="redirectionURI" name="redirectionURI" value="https://textron.taleo.net/careersection/textron/jobapply.ftl?job=342688&amp;lang=en" />
+</form>
+<script type="text/javascript">
+<!--
+addEvent(window, "load", installCoreRequiredEvents);
+
+// -->
+</script>
+
+		</div><div id="footer">
+		<div>
+			<br></br>
+		</div>
+		<div>
+			<ul><li><a href="https://www.textron.com/Legal/Accessibility" class="external" shape="rect">View our Company's Accessibility statement</a></li><li><a href="https://www.textron.com/Legal/E-Verify" class="external" shape="rect">View our Company's E-Verify statement</a></li><li><a href="https://www.dol.gov/whd/regs/compliance/posters/fmlaen.pdf" class="external" shape="rect">Family and Medical Leave Act (FMLA)(pdf)</a></li><li><a href="https://www.eeoc.gov/sites/default/files/2023-06/22-088_EEOC_KnowYourRights6.12.pdf" class="external" shape="rect">Equal Employment Opportunity (EEO)(pdf)</a></li><li><a href="https://www.textron.com/assets/Job_Boards/IER_RighttoWorkPoster.pdf" class="external" shape="rect">Right to Work (pdf)</a></li><li><a href="https://www.dol.gov/whd/regs/compliance/posters/eppac.pdf" class="external" shape="rect">Employee Polygraph Protection Act (EPPA)(pdf)</a></li><li><a href="https://www.textron.com/assets/Job_Boards/TaleoRegPrivacy.pdf" class="external" shape="rect">Taleo Registration Page Privacy Statement (pdf)</a></li><li><a href="https://www.textron.com/assets/Job_Boards/Pay_Transparency.pdf" class="external" shape="rect">Pay Transparency (PDF)</a></li><li><a href="https://careers.textron.com/ai-guidelines/" class="external" shape="rect">AI Guidelines - Textron</a></li></ul>
+		</div>
+	   </div><script type="text/javascript" src="/careersection/theme/20011601/1138253319034/en/theme/js/init.js" space="preserve"></script></body></html>
