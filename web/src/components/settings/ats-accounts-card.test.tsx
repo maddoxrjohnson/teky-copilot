@@ -81,7 +81,10 @@ describe("AtsAccountsCard", () => {
     const { user } = renderWithProviders(<AtsAccountsCard />);
 
     const list = await screen.findByRole("list", { name: "Accounts" });
-    expect(within(list).getByText("Stopped")).toBeInTheDocument();
+    expect(within(list).getByText("Stopped")).toHaveAttribute(
+      "title",
+      "Teky stopped here after a sign-in or sign-up it couldn’t confirm; check the account on the site, then mark it fixed",
+    );
     await user.click(
       within(list).getByRole("button", { name: "Mark cvshealth.wd1.myworkdayjobs.com fixed" }),
     );

@@ -9610,6 +9610,18 @@
               }
             ],
             "title": "Verify Resent At"
+          },
+          "register_tried_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Register Tried At"
           }
         },
         "type": "object",
@@ -9694,6 +9706,18 @@
             ],
             "title": "Verify Resent At"
           },
+          "register_tried_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Register Tried At"
+          },
           "password": {
             "type": "string",
             "title": "Password"
@@ -9710,6 +9734,7 @@
           "created_at",
           "password_reset_at",
           "verify_resent_at",
+          "register_tried_at",
           "password"
         ],
         "title": "HarnessAccountOut"
@@ -9791,6 +9816,18 @@
               }
             ],
             "title": "Verify Resent At"
+          },
+          "register_tried_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Register Tried At"
           }
         },
         "type": "object",
@@ -9803,7 +9840,8 @@
           "last_used_at",
           "created_at",
           "password_reset_at",
-          "verify_resent_at"
+          "verify_resent_at",
+          "register_tried_at"
         ],
         "title": "HarnessAccountState"
       },

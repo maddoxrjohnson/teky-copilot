@@ -21,6 +21,7 @@ class HarnessAccountIn(BaseModel):
     created_at: AwareDatetime | None = None
     password_reset_at: AwareDatetime | None = None
     verify_resent_at: AwareDatetime | None = None
+    register_tried_at: AwareDatetime | None = None
 
 
 class HarnessAccountState(ORMModel):
@@ -33,6 +34,7 @@ class HarnessAccountState(ORMModel):
     created_at: datetime
     password_reset_at: datetime | None = None
     verify_resent_at: datetime | None = None
+    register_tried_at: datetime | None = None
 
 
 class HarnessAccountOut(HarnessAccountState):

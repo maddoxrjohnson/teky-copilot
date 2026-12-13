@@ -345,3 +345,72 @@ async def test_a_rejected_new_password_puts_the_old_one_back(
     login = await store.login(tenant)
     assert login.password == old
     assert login.reset_failed_at is not None
+
+
+@pytest.mark.db
+async def test_a_taleo_register_is_claimed_once_a_day(
+    db: AsyncSession, cipher: TokenCipher
+) -> None:
+    sessions = async_sessionmaker(
+        bind=db.bind, expire_on_commit=False, join_transaction_mode="create_savepoint"
+    )
+    store = AccountStore(sessions, cipher, "jordan@example.com")
+    tenant = "textron.taleo.net"
+
+    assert await store.held(tenant) is None
+    assert await db.scalar(select(func.count()).select_from(AtsAccount)) == 0
+
+    claimed = await store.register_claimed(tenant, provider=AtsProvider.TALEO)
+
+    assert claimed is not None
+    assert claimed.register_tried_at is not None
+    assert not claimed.known
+    account = await db.scalar(select(AtsAccount))
+    assert account is not None
+    assert account.provider == AtsProvider.TALEO
+    assert account.register_tried_at is not None
+    held = await store.held(tenant)
+    assert held is not None
+    assert held.password == claimed.password
+    assert held.register_tried_at == account.register_tried_at
+    assert await store.register_claimed(tenant, provider=AtsProvider.TALEO) is None
+    account.register_tried_at = datetime.now(UTC) - timedelta(hours=25)
+    await db.flush()
+    again = await store.register_claimed(tenant, provider=AtsProvider.TALEO)
+    assert again is not None
+    # The stored password is kept for the next try.
+    assert again.password == claimed.password
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("same_password", [True, False])
+async def test_sync_keeps_the_later_register_tried_at(
+    db: AsyncSession, cipher: TokenCipher, same_password: bool
+) -> None:
+    tenant = "textron.taleo.net"
+    held = await get_or_create(
+        db, cipher, tenant, email="jordan@example.com", provider=AtsProvider.TALEO
+    )
+    mine = datetime.now(UTC) - timedelta(hours=5)
+    held.register_tried_at = mine
+    await db.flush()
+    password = cipher.decrypt(held.encrypted_password) if same_password else "Other-install-1"
+
+    async def sync(tried: datetime | None) -> AtsAccount:
+        _, account = await sync_account(
+            db,
+            cipher,
+            tenant=tenant,
+            provider=AtsProvider.TALEO,
+            email="jordan@example.com",
+            password=password,
+            verified_at=None,
+            last_used_at=None,
+            register_tried_at=tried,
+        )
+        return account
+
+    assert (await sync(mine - timedelta(hours=3))).register_tried_at == mine
+    assert (await sync(None)).register_tried_at == mine
+    later = mine + timedelta(hours=2)
+    assert (await sync(later)).register_tried_at == later

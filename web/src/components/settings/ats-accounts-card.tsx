@@ -101,7 +101,7 @@ function AccountRow({ account }: { account: AtsAccount }) {
             <>
               <Badge
                 variant="destructive"
-                title="Teky reset the password here and still couldn’t sign in"
+                title="Teky stopped here after a sign-in or sign-up it couldn’t confirm; check the account on the site, then mark it fixed"
               >
                 Stopped
               </Badge>

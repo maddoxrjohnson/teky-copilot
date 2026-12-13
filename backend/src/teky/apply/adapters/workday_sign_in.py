@@ -128,6 +128,8 @@ RESET_SENT = "reset"
 RESET_EVERY = timedelta(days=1)
 # Likewise for clicking Resend Account Verification.
 RESEND_EVERY = timedelta(days=1)
+# Likewise for pressing Taleo's Register.
+REGISTER_EVERY = timedelta(days=1)
 # Clicked Resend Account Verification; the mail it sends is waited for.
 RESEND_SENT = "resent"
 # Long enough for a page between two others, which can show a spinner for seconds.
@@ -152,12 +154,25 @@ class Login:
     verify_resent_at: datetime | None = None
     # Set when a reset didn't get Teky signed in; nothing is tried on the tenant until cleared.
     reset_failed_at: datetime | None = None
+    # When Teky last pressed Taleo's Register; it does so once a day at most.
+    register_tried_at: datetime | None = None
 
 
 class Accounts(Protocol):
     """Where the accounts Teky makes on Workday tenants are kept (services.ats_accounts)."""
 
     async def login(self, tenant: str, *, provider: AtsProvider = AtsProvider.WORKDAY) -> Login: ...
+
+    async def held(self, tenant: str) -> Login | None:
+        """The tenant's account if one is kept, without making one."""
+        ...
+
+    async def register_claimed(
+        self, tenant: str, *, provider: AtsProvider = AtsProvider.WORKDAY
+    ) -> Login | None:
+        """Keeps the tenant's account (made if new) and claims its one Register of the day, so
+        the password is stored before the ATS is sent it; None when it's already taken."""
+        ...
 
     async def link_opened(self, tenant: str) -> None: ...
 

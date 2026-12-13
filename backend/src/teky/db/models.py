@@ -510,6 +510,8 @@ class AtsAccount(UUIDPrimaryKey, TimestampMixin, Base):
     password_reset_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # When Teky last clicked Resend Account Verification; it does so once a day at most.
     verify_resent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # When Teky last pressed Taleo's Register; it does so once a day at most.
+    register_tried_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # A reset that still didn't get Teky signed in: no more tries there until it's cleared.
     reset_failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

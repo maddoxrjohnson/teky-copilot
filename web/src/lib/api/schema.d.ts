@@ -2713,6 +2713,8 @@ export interface components {
       password_reset_at?: string | null;
       /** Verify Resent At */
       verify_resent_at?: string | null;
+      /** Register Tried At */
+      register_tried_at?: string | null;
     };
     /** HarnessAccountOut */
     HarnessAccountOut: {
@@ -2736,6 +2738,8 @@ export interface components {
       password_reset_at: string | null;
       /** Verify Resent At */
       verify_resent_at: string | null;
+      /** Register Tried At */
+      register_tried_at: string | null;
       /** Password */
       password: string;
     };
@@ -2761,6 +2765,8 @@ export interface components {
       password_reset_at: string | null;
       /** Verify Resent At */
       verify_resent_at: string | null;
+      /** Register Tried At */
+      register_tried_at: string | null;
     };
     /** HarnessMeaning */
     HarnessMeaning: {

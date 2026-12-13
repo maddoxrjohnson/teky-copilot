@@ -587,6 +587,41 @@ async def test_carry_over_keeps_verify_resent_at(
     assert stored.verify_resent_at == DAY + timedelta(3)
 
 
+async def test_carry_over_keeps_register_tried_at(
+    db: AsyncSession, keyed: Settings, tmp_path: Path
+) -> None:
+    await account(db, keyed, "acme.wd1.myworkdayjobs.com", "pw-for-acme")
+    stored = await db.scalar(select(AtsAccount))
+    assert stored is not None
+    stored.register_tried_at = DAY + timedelta(2)
+    await db.flush()
+    hosted = await export(db, keyed, tmp_path, "hosted")
+    await wipe(db)
+    await carry(db, keyed, hosted)
+    stored = await db.scalar(select(AtsAccount))
+    assert stored is not None
+    assert stored.register_tried_at == DAY + timedelta(2)
+
+    # Another install asked later, even under another password: the day's Register is spent.
+    stored.register_tried_at = DAY + timedelta(1)
+    await db.flush()
+    older = await export(db, keyed, tmp_path, "older")
+    await wipe(db)
+    await account(db, keyed, "acme.wd1.myworkdayjobs.com", "other-pw")
+    stored = await db.scalar(select(AtsAccount))
+    assert stored is not None
+    stored.register_tried_at = DAY + timedelta(3)
+    await db.flush()
+    newer = await export(db, keyed, tmp_path, "newer")
+    await wipe(db)
+
+    await carry(db, keyed, older, newer)
+
+    stored = await db.scalar(select(AtsAccount))
+    assert stored is not None
+    assert stored.register_tried_at == DAY + timedelta(3)
+
+
 async def test_carry_over_merge_takes_the_latest_link_opened_at(
     db: AsyncSession, keyed: Settings, tmp_path: Path
 ) -> None:

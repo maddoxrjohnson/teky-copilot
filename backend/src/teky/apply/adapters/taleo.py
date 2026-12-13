@@ -1,6 +1,7 @@
 import contextlib
 import re
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import ClassVar
 from urllib.parse import parse_qs, urlsplit
 
@@ -11,6 +12,7 @@ from teky.apply.adapters.base import GONE, POSTING_CLOSED, SubmitResult, host, s
 from teky.apply.adapters.generic import GenericAdapter
 from teky.apply.adapters.waiting import appears, until
 from teky.apply.adapters.workday import Accounts, Login
+from teky.apply.adapters.workday_sign_in import REGISTER_EVERY
 from teky.apply.browser import untraced
 from teky.apply.escalation import read_signals
 from teky.apply.form import FormField
@@ -84,6 +86,20 @@ def taleo_not_made(site: str, words: str) -> str:
 
 def taleo_unclear(site: str) -> str:
     return f"{TALEO_UNCLEAR_START}{site}; finish this one in your own browser"
+
+
+def taleo_stopped(site: str) -> str:
+    return (
+        f"{TALEO_BOXES_START}{site} gave no clear answer before; check the account there, "
+        "then Mark fixed in Settings > ATS accounts"
+    )
+
+
+def taleo_tried_today(site: str) -> str:
+    return (
+        f"{TALEO_BOXES_START}{site} was tried in the last day, and Teky tries once a day; "
+        "finish this one in your own browser"
+    )
 
 
 def taleo_no_registration(site: str) -> str:
@@ -168,18 +184,43 @@ class TaleoAdapter(GenericAdapter):
         if self.accounts is not None and self._site:
             self._stop = await self._register(page, self.accounts, self._site)
 
-    async def _register(self, page: Page, accounts: Accounts, site: str) -> str:
-        """Makes the tenant's account on its registration page, once, and says where it ended."""
-        login = await accounts.login(site, provider=AtsProvider.TALEO)
-        if login.known:
-            return taleo_known(site, login.email)
+    async def _held_stop(self, accounts: Accounts, site: str) -> str | None:
+        """Why a kept account rules out another registration, or None."""
+        held = await accounts.held(site)
+        if held is None:
+            return None
+        if held.known:
+            return taleo_known(site, held.email)
+        if held.reset_failed_at:
+            return taleo_stopped(site)
+        tried = held.register_tried_at
+        if tried and datetime.now(UTC) - tried < REGISTER_EVERY:
+            return taleo_tried_today(site)
+        return None
+
+    async def _registration_stop(self, page: Page, site: str) -> str | None:
+        """Opens the registration page; why it can't be filled in, or None. Writes nothing."""
         if not await self._open_registration(page):
             return taleo_no_registration(site)
         if captcha := (await read_signals(page)).captcha:
             return f"{captcha} challenge"
         if await page.evaluate(_OTHER_BOXES_JS, _REGISTRATION_IDS):
             return taleo_unknown_boxes(site)
+        return None
+
+    async def _register(self, page: Page, accounts: Accounts, site: str) -> str:
+        """Makes the tenant's account on its registration page, at most once a day, and says
+        where it ended."""
+        if stop := await self._held_stop(accounts, site):
+            return stop
+        if stop := await self._registration_stop(page, site):
+            return stop
+        # The account is kept only now, just before its password goes to Taleo.
+        login = await accounts.register_claimed(site, provider=AtsProvider.TALEO)
+        if login is None:
+            return taleo_tried_today(site)
         if not await self._press_register(page, login):
+            await accounts.reset_failed(site)
             return taleo_unclear(site)
         return await self._registration_outcome(page, accounts, site, login.email)
 
@@ -229,6 +270,7 @@ class TaleoAdapter(GenericAdapter):
                     return taleo_made(site, email)
             else:
                 landed = 0
+        await accounts.reset_failed(site)
         return taleo_unclear(site)
 
     async def fields(self, page: Page) -> list[FormField]:

@@ -1,5 +1,5 @@
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
@@ -13,6 +13,8 @@ from teky.apply.adapters.taleo import (
     taleo_known,
     taleo_made,
     taleo_not_made,
+    taleo_stopped,
+    taleo_tried_today,
     taleo_unclear,
     taleo_unknown,
     taleo_unknown_boxes,
@@ -59,23 +61,57 @@ def fixture(name: str) -> str:
 class FakeAccounts:
     """The Accounts calls the Taleo adapter makes, kept in memory."""
 
-    def __init__(self, *, known: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        known: bool = False,
+        held_login: Login | None = None,
+        claim_taken: bool = False,
+    ) -> None:
         self.known = known
-        self.logins: list[tuple[str, AtsProvider]] = []
+        self.held_login = held_login
+        self.claim_taken = claim_taken
+        self.claims: list[str] = []
+        self.failed: list[str] = []
         self.used_tenants: list[str] = []
 
-    async def login(self, tenant: str, *, provider: AtsProvider = AtsProvider.WORKDAY) -> Login:
-        self.logins.append((tenant, provider))
+    def _login(self, tenant: str, **extra: datetime | None) -> Login:
         return Login(
             tenant=tenant,
             email=EMAIL,
             password=PASSWORD,
             known=self.known,
             created_at=datetime.now(UTC),
+            **extra,
         )
+
+    async def held(self, tenant: str) -> Login | None:
+        return self.held_login or (self._login(tenant) if self.known else None)
+
+    async def register_claimed(
+        self, tenant: str, *, provider: AtsProvider = AtsProvider.WORKDAY
+    ) -> Login | None:
+        if self.claim_taken:
+            return None
+        self.claims.append(tenant)
+        return self._login(tenant)
 
     async def used(self, tenant: str) -> None:
         self.used_tenants.append(tenant)
+
+    async def reset_failed(self, tenant: str, *, restore: str | None = None) -> None:
+        self.failed.append(tenant)
+
+
+def held_unknown(**extra: datetime | None) -> Login:
+    return Login(
+        tenant="textron.taleo.net",
+        email=EMAIL,
+        password=PASSWORD,
+        known=False,
+        created_at=datetime.now(UTC),
+        **extra,
+    )
 
 
 def register_page(extra: str = "") -> str:
@@ -286,7 +322,8 @@ async def test_a_new_taleo_account_is_registered_with_the_email_as_user_name(pag
 
     await adapter.open(page, JOB)
 
-    assert accounts.logins == [("textron.taleo.net", AtsProvider.TALEO)]
+    assert accounts.claims == ["textron.taleo.net"]
+    assert accounts.failed == []
     assert len(posts(requested, LOGIN)) == 1
     assert len(posts(requested, REGISTER)) == 1
     sent = parse_qs(registered[0])
@@ -315,6 +352,8 @@ async def test_taleo_refusing_the_registration_stops_with_its_own_words(page: Pa
     await adapter.open(page, JOB)
 
     assert len(posts(requested, REGISTER)) == 1
+    assert accounts.claims == ["textron.taleo.net"]
+    assert accounts.failed == []
     assert accounts.used_tenants == []
     blockers = await adapter.detect_blockers(page)
     assert blockers == [taleo_not_made("textron.taleo.net", "This user name is already used.")]
@@ -374,6 +413,7 @@ async def test_taleo_saying_nothing_about_the_registration_is_an_honest_unknown(
     await adapter.open(page, JOB)
 
     assert accounts.used_tenants == []
+    assert accounts.failed == ["textron.taleo.net"]
     assert await adapter.detect_blockers(page) == [taleo_unclear("textron.taleo.net")]
 
 
@@ -403,6 +443,9 @@ async def test_an_unknown_box_on_taleo_registration_stops_before_typing(
     assert registered == []
     for box in ("userName", "password", "passwordConfirm", "email", "emailConfirm"):
         assert await page.locator(f"#dialogTemplate-dialogForm-{box}").input_value() == ""
+    # A stop before Register leaves no account row behind.
+    assert accounts.claims == []
+    assert accounts.failed == []
     assert accounts.used_tenants == []
     blockers = await adapter.detect_blockers(page)
     if "recaptcha" in extra:
@@ -421,8 +464,76 @@ async def test_a_known_taleo_account_is_not_registered_again(page: Page) -> None
 
     assert [method for method, _ in requested if method == "POST"] == []
     assert await page.locator(USER_NAME_BOX).count() == 0
+    assert accounts.claims == []
     assert accounts.used_tenants == []
     assert await adapter.detect_blockers(page) == [taleo_known("textron.taleo.net", EMAIL)]
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("claim_taken", [False, True], ids=["held an hour ago", "claimed by a run"])
+async def test_registration_is_tried_once_a_day_per_host(page: Page, claim_taken: bool) -> None:
+    registered: list[str] = []
+    requested = await taleo_site(page, register_body=FLOW_PAGE, registered=registered)
+    tried = datetime.now(UTC) - timedelta(hours=1)
+    if claim_taken:
+        accounts = FakeAccounts(claim_taken=True)
+    else:
+        accounts = FakeAccounts(held_login=held_unknown(register_tried_at=tried))
+    adapter = TaleoAdapter(pace=no_pause, accounts=accounts)
+
+    await adapter.open(page, JOB)
+
+    assert posts(requested, REGISTER) == []
+    assert registered == []
+    if claim_taken:
+        for box in ("userName", "password"):
+            assert await page.locator(f"#dialogTemplate-dialogForm-{box}").input_value() == ""
+    else:
+        assert posts(requested, LOGIN) == []
+        assert await page.locator(USER_NAME_BOX).count() == 0
+    assert accounts.claims == []
+    assert accounts.failed == []
+    assert await adapter.detect_blockers(page) == [taleo_tried_today("textron.taleo.net")]
+
+
+@pytest.mark.browser
+async def test_a_registration_tried_over_a_day_ago_is_tried_again(page: Page) -> None:
+    requested = await taleo_site(page, register_body=FLOW_PAGE)
+    tried = datetime.now(UTC) - timedelta(hours=25)
+    accounts = FakeAccounts(held_login=held_unknown(register_tried_at=tried))
+    adapter = TaleoAdapter(pace=no_pause, accounts=accounts)
+
+    await adapter.open(page, JOB)
+
+    assert len(posts(requested, REGISTER)) == 1
+    assert accounts.claims == ["textron.taleo.net"]
+
+
+@pytest.mark.browser
+async def test_an_unclear_registration_stops_the_host_until_marked_fixed(
+    page: Page, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await taleo_site(page)
+    accounts = FakeAccounts()
+    adapter = TaleoAdapter(pace=no_pause, accounts=accounts)
+    monkeypatch.setattr(adapter, "form_timeout_ms", 1500)
+
+    await adapter.open(page, JOB)
+
+    assert accounts.failed == ["textron.taleo.net"]
+
+    requested = await taleo_site(page, register_body=FLOW_PAGE)
+    failed = datetime.now(UTC) - timedelta(days=3)
+    again = FakeAccounts(held_login=held_unknown(reset_failed_at=failed))
+    second = TaleoAdapter(pace=no_pause, accounts=again)
+
+    await second.open(page, JOB)
+
+    assert posts(requested, REGISTER) == []
+    assert posts(requested, LOGIN) == []
+    assert await page.locator(USER_NAME_BOX).count() == 0
+    assert again.claims == []
+    assert await second.detect_blockers(page) == [taleo_stopped("textron.taleo.net")]
 
 
 def test_only_taleo_accounts_reach_the_taleo_adapter() -> None:

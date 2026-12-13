@@ -273,6 +273,27 @@ async def test_push_carries_verify_resent_at(
     assert datetime.fromisoformat(sent["verify_resent_at"]) == resent
 
 
+async def test_push_carries_register_tried_at(
+    committed: async_sessionmaker[AsyncSession], harness: Settings, hosted: Hosted
+) -> None:
+    old = NOW - timedelta(days=5)
+    await local(committed, harness, "tried-later", "pw1", created=old)
+    await local(committed, harness, "untouched", "pw2", created=old)
+    await sync(committed, harness, hosted, pulling=False)
+    hosted.posted.clear()
+
+    tried = datetime.now(UTC)
+    async with committed() as session, session.begin():
+        row = await session.scalar(select(AtsAccount).where(AtsAccount.tenant == "tried-later"))
+        assert row is not None
+        row.register_tried_at = tried
+    await sync(committed, harness, hosted, pulling=False)
+
+    [sent] = hosted.posted
+    assert sent["tenant"] == "tried-later"
+    assert datetime.fromisoformat(sent["register_tried_at"]) == tried
+
+
 async def test_a_push_conflict_is_kept_until_the_next_push(
     committed: async_sessionmaker[AsyncSession], harness: Settings, hosted: Hosted
 ) -> None:
