@@ -29,9 +29,29 @@ CHOICE_KINDS = frozenset({"select", "radio", "checkbox", "combobox"})
 TEXT_KINDS = frozenset({"text", "textarea", "email", "tel", "url", "date"})
 
 REQUIRED_MARK = re.compile(r"\s*(?:[*✱]+|\(required\))\s*$", re.IGNORECASE)
+# A closing star that ends an emphasised word ("*preferred*") isn't a required mark.
+_EMPHASISED_END = re.compile(r"(?<!\S)\*([^*\s][^*]*?)\*\s*$")
+# Only these become an aside; other emphasised words keep counting toward what is asked.
+_EMPHASISED_QUALIFIERS = frozenset(
+    {"preferred", "optional", "if any", "if applicable", "required", "not required"}
+)
 _SCRIPT = Path(__file__).with_name("extract_fields.js")
 # Clicking one of these sends the form it belongs to.
 SUBMITS_JS = "el => el.tagName === 'BUTTON' && el.type === 'submit' && !!el.form"
+
+
+def _unemphasise(match: re.Match[str]) -> str:
+    words = match[1]
+    after_text = bool(match.string[: match.start()].strip())
+    return f"({words})" if after_text and words.lower() in _EMPHASISED_QUALIFIERS else words
+
+
+def strip_required_mark(label: str) -> tuple[str, bool]:
+    """The label without a trailing required mark, and whether it had one."""
+    label = _EMPHASISED_END.sub(_unemphasise, label)
+    if REQUIRED_MARK.search(label):
+        return REQUIRED_MARK.sub("", label), True
+    return label, False
 
 
 class FormField(Schema):
@@ -93,9 +113,8 @@ def normalize_fields(raw: list[dict[str, Any]]) -> list[FormField]:
         seen.add(key)
         label = clean(item.get("label"))
         required = bool(item.get("required"))
-        if REQUIRED_MARK.search(label):
-            label = REQUIRED_MARK.sub("", label)
-            required = True
+        label, marked = strip_required_mark(label)
+        required = required or marked
         # Blank and repeated labels are dropped, and each option kept holds on to its selector.
         labels = [clean(o) for o in item.get("options") or []]
         selectors = item.get("option_keys") or [""] * len(labels)

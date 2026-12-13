@@ -37,7 +37,7 @@ from teky.apply.answers.rules import (
 )
 from teky.apply.answers.source import asks_source, own_site_choice
 from teky.apply.entries import major_aliases, major_names
-from teky.apply.form import FieldKind, FormField
+from teky.apply.form import FieldKind, FormField, normalize_fields
 from teky.apply.profile import EEO, BankAnswer, Clearance, Profile, SalaryRange, WorkPeriod
 from teky.apply.sheet import (
     Answer,
@@ -162,6 +162,15 @@ def test_a_wanted_or_unwanted_location_is_not_his_home(
     profile: Profile, master: MasterResume, label: str
 ) -> None:
     assert not isinstance(deterministic_answer(field(label), profile, master=master), Answer)
+
+
+@pytest.mark.parametrize("label", ["*Preferred location*", "Location *preferred office*"])
+def test_an_emphasised_location_wish_is_not_his_home(
+    profile: Profile, master: MasterResume, label: str
+) -> None:
+    (read,) = normalize_fields([{"key": "k", "label": label, "kind": "text"}])
+    assert read.required is False
+    assert not isinstance(deterministic_answer(read, profile, master=master), Answer)
 
 
 @pytest.mark.parametrize(

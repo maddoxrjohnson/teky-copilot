@@ -14,12 +14,12 @@ from teky.apply.adapters.choices import menu_for
 from teky.apply.adapters.generic import GenericAdapter
 from teky.apply.adapters.waiting import until
 from teky.apply.form import (
-    REQUIRED_MARK,
     SUBMITS_JS,
     FormField,
     clean,
     close_menus,
     extract_fields,
+    strip_required_mark,
 )
 from teky.apply.sheet import Answer, Documents, FileRef
 
@@ -103,10 +103,8 @@ class EightfoldAdapter(GenericAdapter):
             update: dict[str, str | bool] = {"key": got.get("key", field.key)}
             if isinstance(label := got.get("label"), str):
                 text = clean(label)
-                update["label"] = REQUIRED_MARK.sub("", text)
-                update["required"] = (
-                    field.required or got.get("required") is True or text != update["label"]
-                )
+                update["label"], marked = strip_required_mark(text)
+                update["required"] = field.required or got.get("required") is True or marked
             stable.append(field.model_copy(update=update))
         return stable
 

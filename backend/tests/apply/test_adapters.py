@@ -3280,6 +3280,19 @@ async def test_ashby_reads_an_optional_other_link_box_as_text(page: Page, ats: M
 
 
 @pytest.mark.browser
+async def test_ashby_reads_a_starred_preferred_or_optional_label_as_not_required(
+    page: Page, ats: MockATS
+) -> None:
+    await page.goto(ats.capture_pages("ashby-preferred-optional-label")[0])
+    fields = await AshbyAdapter(pace=no_pause).fields(page)
+    (name,) = [f for f in fields if f.label.startswith("Name")]
+    (linkedin,) = [f for f in fields if f.label.startswith("LinkedIn Profile")]
+    (links,) = [f for f in fields if f.label.startswith("Additional links")]
+    assert name.required
+    assert [(f.kind, f.required) for f in (linkedin, links)] == [("url", False)] * 2
+
+
+@pytest.mark.browser
 async def test_ashby_school_is_taken_by_the_name_its_row_shows_capture(
     page: Page, ats: MockATS, documents: Documents
 ) -> None:

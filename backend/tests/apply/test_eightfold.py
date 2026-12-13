@@ -8,6 +8,7 @@ from playwright.async_api import Page, Route
 
 from teky.apply.adapters import EightfoldAdapter, adapter_for
 from teky.apply.adapters.base import FillReport
+from teky.apply.form import FormField
 from teky.apply.sheet import Answer, Documents, FileRef
 from tests.fakes import no_pause
 
@@ -199,6 +200,17 @@ async def test_a_radio_group_is_labelled_with_its_question(page: Page) -> None:
     radio = next(f for f in fields if f.kind == "radio")
     assert radio.label == "Have you received a Bachelor's degree within 24 months?"
     assert radio.required
+
+
+async def test_a_reread_label_with_an_emphasised_qualifier_stays_optional() -> None:
+    class Rereads:
+        async def evaluate(self, *_: object) -> list[dict[str, str | bool]]:
+            return [{"label": "Links *if any*", "required": False}]
+
+    field = FormField(key="#q", label="Links", kind="radio")
+    (stable,) = await adapter()._stable(Rereads(), [field])  # type: ignore[arg-type]
+
+    assert (stable.label, stable.required) == ("Links (if any)", False)
 
 
 async def test_the_resume_dropdowns_and_name_all_land_with_the_privacy_notice(
