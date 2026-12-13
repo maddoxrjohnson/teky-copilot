@@ -39,10 +39,12 @@ from teky.apply.sheet import (
     PLACEHOLDERS,
     Answer,
     Reused,
+    chosen_value,
     equal_option,
     has,
     norm,
     pick_option,
+    plain_answer,
 )
 from teky.llm.untrusted import UNTRUSTED_NOTE, untrusted
 
@@ -610,7 +612,7 @@ def _agrees(
 
 
 def _reused_answer(field: FormField, entry: BankAnswer) -> Answer | None:
-    value: str | list[str] = entry.answer
+    value: str | list[str] = plain_answer(field.kind, entry.answer)
     exact = False
     if field.kind in CHOICE_KINDS:
         first, *rest = entry.answer.split(PATH)
@@ -628,7 +630,7 @@ def _reused_answer(field: FormField, entry: BankAnswer) -> Answer | None:
             option = pick_option(field.options, [first])
         if option is None:
             return None
-        value = [option] if field.kind == "checkbox" else PATH.join([option, *rest])
+        value = chosen_value(field.kind, option, rest)
     wording = entry.patterns[0]
     return Answer(
         field_key=field.key,

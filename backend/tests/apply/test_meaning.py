@@ -2,6 +2,7 @@ import pytest
 
 from teky.apply.answers.meaning import (
     MeaningVerdicts,
+    _reused_answer,
     classify,
     plainly_different,
     reusable,
@@ -718,3 +719,16 @@ def test_the_prompt_counts_on_site_in_office_and_in_person_as_one_arrangement() 
 
     assert "on site, in office and in person are one arrangement" in system
     assert "hybrid, on site, commuting, living nearby and days a week" in system
+
+
+@pytest.mark.parametrize(
+    ("kind", "options", "expected"),
+    [("text", [], "LinkedIn"), ("select", ["Job Boards", "Referral"], "Job Boards")],
+)
+def test_a_reused_menu_path_types_only_its_last_step(
+    kind: str, options: list[str], expected: str
+) -> None:
+    saved = BankAnswer(patterns=["How did you hear about us?"], answer="Job Boards > LinkedIn")
+    result = _reused_answer(field("Where did you find this role?", kind, options), saved)
+    assert result is not None
+    assert result.value == expected

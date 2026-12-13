@@ -15,7 +15,16 @@ from teky.apply.answers.questionnaire import (
 from teky.apply.answers.system_fields import system_field
 from teky.apply.form import FormField
 from teky.apply.profile import BankAnswer
-from teky.apply.sheet import DETERMINISTIC_CONFIDENCE, PATH, Answer, equal_option, norm, pick_option
+from teky.apply.sheet import (
+    DETERMINISTIC_CONFIDENCE,
+    PATH,
+    Answer,
+    chosen_value,
+    equal_option,
+    norm,
+    pick_option,
+    plain_answer,
+)
 
 BANK_MIN_SCORE = 86
 # The same words in much the same order and length too: a long question that only contains a
@@ -159,6 +168,14 @@ def _pick(field: FormField, entry: BankAnswer, name: str) -> str | None:
     return pick_option(field.options, [name])
 
 
+def _pick_path(field: FormField, entry: BankAnswer, first: str, rest: list[str]) -> str | None:
+    option = _pick(field, entry, first)
+    if option is None and rest and field.kind != "combobox":
+        # A fixed list can name just the last step ("LinkedIn") with no "Job Boards" above it.
+        option = _pick(field, entry, rest[-1])
+    return option
+
+
 def bank_answer(
     field: FormField, bank: Sequence[BankAnswer], company: str | None = None
 ) -> Answer | None:
@@ -198,15 +215,15 @@ def bank_answer(
         return None
     # Every quoted wording scores 100, so the closer whole-label match wins a tie.
     score, _, entry = max(scored, key=lambda item: item[:2])
-    value: str | list[str] = entry.answer
+    value: str | list[str] = plain_answer(field.kind, entry.answer)
     exact = False
     if field.is_choice or (_choice_only(entry) and field.kind == "combobox"):
         # "Job Boards > LinkedIn" for a menu whose choice opens another list.
         first, *rest = entry.answer.split(PATH)
-        option = _pick(field, entry, first)
+        option = _pick_path(field, entry, first, rest)
         if option is None:
             return None
-        value = [option] if field.kind == "checkbox" else PATH.join([option, *rest])
+        value = chosen_value(field.kind, option, rest)
         exact = _choice_only(entry)
     # Only Yes or No was matched, so the menu must turn out to offer just those once opened.
     only = list(YES_NO) if exact and not field.options else []

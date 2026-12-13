@@ -20,6 +20,22 @@ DETERMINISTIC_CONFIDENCE = 0.95
 PATH = " > "
 
 
+def last_step(value: str) -> str:
+    return value.rsplit(PATH, 1)[-1].strip()
+
+
+def plain_answer(kind: str, answer: str) -> str:
+    """A saved answer for a field Teky types into or picks from, which can't click down a menu."""
+    return answer if kind == "combobox" or PATH not in answer else last_step(answer)
+
+
+def chosen_value(kind: str, option: str, rest: Sequence[str]) -> str | list[str]:
+    """What a picked option answers: only a menu Teky clicks through keeps the steps after it."""
+    if kind == "checkbox":
+        return [option]
+    return PATH.join([option, *rest]) if kind == "combobox" else option
+
+
 class FileRef(Schema):
     kind: Literal["resume", "cover_letter"]
     path: Path

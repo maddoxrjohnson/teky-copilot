@@ -3676,6 +3676,57 @@ def test_a_saved_source_path_answers_a_radio_with_its_first_step(
     assert result.value == expected
 
 
+MENU_PATH = BankAnswer(
+    patterns=["How did you hear about this job?"],
+    answer="Job Boards > LinkedIn",
+    question="how_found",
+)
+
+
+@pytest.mark.parametrize("kind", ["text", "textarea"])
+def test_a_saved_menu_path_types_only_its_last_step_into_a_text_box(kind: FieldKind) -> None:
+    f = field("How did you hear about this job?", kind)
+    result = bank_answer(f, [MENU_PATH], "Acme")
+    assert result is not None
+    assert result.value == "LinkedIn"
+
+
+async def test_a_saved_menu_path_reaches_a_greenhouse_text_box_as_its_last_step(
+    profile: Profile,
+) -> None:
+    f = field("How did you hear about this job?", "text")
+    sheet = await map_answers([f], with_bank(profile, MENU_PATH))
+    [result] = sheet.answers
+    assert (result.value, result.source) == ("LinkedIn", "answer_bank")
+
+
+@pytest.mark.parametrize(
+    ("kind", "options", "expected"),
+    [
+        ("select", ["Job Boards", "Referral"], "Job Boards"),
+        ("radio", ["Job Boards", "Referral"], "Job Boards"),
+        ("checkbox", ["Job Boards", "Referral", "Other"], ["Job Boards"]),
+        # No first step on the list, so the last one is looked for.
+        ("select", ["LinkedIn", "Referral"], "LinkedIn"),
+    ],
+)
+def test_a_saved_menu_path_picks_only_the_option_on_a_fixed_list(
+    kind: FieldKind, options: list[str], expected: str | list[str]
+) -> None:
+    f = field("How did you hear about this job?", kind, options)
+    result = bank_answer(f, [MENU_PATH], "Acme")
+    assert result is not None
+    assert result.value == expected
+
+
+@pytest.mark.parametrize("options", [["Job Boards", "Referral"], []])
+def test_a_saved_menu_path_stays_whole_on_a_menu(options: list[str]) -> None:
+    f = field("How did you hear about this job?", "combobox", options)
+    result = bank_answer(f, [MENU_PATH], "Acme")
+    assert result is not None
+    assert result.value == "Job Boards > LinkedIn"
+
+
 ACME_SOURCES = [
     "Agency or Non-Acme Recruiter",
     "Acme Recruiter",
