@@ -1449,6 +1449,32 @@ async def test_step_two_adds_each_job_from_the_resume(page: Page, tmp_path: Path
     assert not await page.locator("article[data-qa=profileItem106]").count()
 
 
+# The Experience block is drawn `after` ms late, behind a skeleton or with nothing in its place.
+LATE_BLOCK_JS = """(cfg) => {
+  const block = document.querySelector('.profile-item-container:has([data-qa=add129])');
+  const mark = document.createElement('div');
+  if (cfg.skeleton) mark.className = 'skeleton';
+  block.replaceWith(mark);
+  setTimeout(() => mark.replaceWith(block), cfg.after);
+}"""
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize(("skeleton", "after"), [(True, 1500), (False, 300)])
+async def test_jobs_are_added_to_an_experience_block_oracle_draws_late(
+    page: Page, tmp_path: Path, skeleton: bool, after: int
+) -> None:
+    adapter = await step_two(page, jobs=JOBS[:1])
+    await play_step_two(page)
+    await page.evaluate(LATE_BLOCK_JS, {"skeleton": skeleton, "after": after})
+
+    report = await add_step_two(adapter, page, tmp_path)
+
+    assert report.ok, report.mismatches
+    assert [s["employer"] for s in await page.evaluate("window.saved")] == ["Example Labs"]
+    assert await adapter.detect_blockers(page) == []
+
+
 @pytest.mark.browser
 @pytest.mark.parametrize(
     ("end", "graduated"), [(GRADUATES, False), (date(2021, 5, 1), True), (None, False)]

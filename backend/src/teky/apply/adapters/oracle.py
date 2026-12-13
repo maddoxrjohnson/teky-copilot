@@ -695,9 +695,7 @@ class OracleAdapter(GenericAdapter):
             return []
         if not self._section_read:
             self._section_read = True
-            self._undrawn = not await self._drawing_done(page)
-            if self._undrawn:
-                log.warning("apply.oracle_undrawn")
+            await self._wait_drawn(page)
         # Oracle's lists are grids of rows the generic probe can't read, so it only spent
         # seconds on each; and an address list's rows depend on the boxes above it.
         fields = await extract_fields(page, probe=False)
@@ -709,6 +707,13 @@ class OracleAdapter(GenericAdapter):
         kept = [f for f, i in zip(kept, inside, strict=True) if i < 0 or f.key in self._sources]
         kept = [await self._with_rows(page, f) for f in await self._tick_groups(page, kept)]
         return kept + await self._pills(page)
+
+    async def _wait_drawn(self, page: Page) -> None:
+        # Once undrawn, a section stays so: what was skipped then isn't read again, and it
+        # isn't waited on twice.
+        if not self._undrawn and not await self._drawing_done(page):
+            self._undrawn = True
+            log.warning("apply.oracle_undrawn")
 
     async def _drawing_done(self, page: Page) -> bool:
         """Waits for Oracle to draw the whole section; False if part of it was still loading
@@ -1247,6 +1252,8 @@ class OracleAdapter(GenericAdapter):
         sub-form for the fill to answer."""
         if await self._gate_shown(page):
             return []
+        # A block drawn late would have no Add tile yet, and its entries no failure to show.
+        await self._wait_drawn(page)
         jobs = [
             _Entry(
                 f"Experience: {job.org}",
