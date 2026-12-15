@@ -85,8 +85,11 @@ to never contact them:
   refuses denylisted hosts, redirects included
   ([`backend/src/teky/http.py`](backend/src/teky/http.py)). The Gmail and Anthropic SDKs only talk
   to their own fixed APIs. Chromium follows redirects without
-  consulting Playwright's routes, so the browser is also launched with `--host-resolver-rules` that
-  make the same hosts fail DNS, and every context aborts them through a route as well
+  consulting Playwright's routes, so every browser context sends all its traffic through a proxy
+  of its own that refuses those hosts and private addresses and connects only to the address it
+  checked ([`backend/src/teky/apply/proxy.py`](backend/src/teky/apply/proxy.py)). WebRTC's
+  unproxied UDP and QUIC are switched off so nothing goes around it, and `--host-resolver-rules`
+  and a route on every context refuse the same hosts as extra layers
   ([`backend/src/teky/apply/browser.py`](backend/src/teky/apply/browser.py)). Indeed is blocked
   under every country domain.
 - **LinkedIn URLs are data only.** A contact's profile URL is stored so you can open it. The copilot

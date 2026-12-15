@@ -23,7 +23,7 @@ from pathlib import Path
 import structlog
 from playwright.async_api import Browser, Playwright
 
-from teky.apply.browser import WINDOW, has_display, resolver_rules
+from teky.apply.browser import PROXIED_ONLY_ARGS, WINDOW, has_display, resolver_rules
 from teky.config import Settings
 
 log = structlog.get_logger()
@@ -175,6 +175,7 @@ async def windows_chrome(playwright: Playwright) -> AsyncIterator[Browser]:
             "--disable-renderer-backgrounding",
             "--disable-background-timer-throttling",
             f"--host-resolver-rules={resolver_rules()}",
+            *PROXIED_ONLY_ARGS,
             f"--window-position={WINDOW['left']},{WINDOW['top']}",
             f"--window-size={WINDOW['width']},{WINDOW['height']}",
             # The handoff's own context opens the one window the user needs.

@@ -1,20 +1,31 @@
 import asyncio
 import contextlib
+import ipaddress
+import ssl
 import struct
 import uuid
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import cast
 
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import AuthorityInformationAccessOID, NameOID
 from playwright.async_api import Browser, BrowserContext, FilePayload, Page, Request
 from playwright.async_api import Error as PlaywrightError
 from structlog.testing import capture_logs
 
+from teky import http
 from teky.apply import browser as browser_module
 from teky.apply.answers import DraftAnswer, DraftAnswers, map_answers
 from teky.apply.browser import (
     _TRACES,
     PRIVATE_REDIRECT,
+    PROXIED_ONLY_ARGS,
     UNCHECKED_REDIRECT,
     ApplySession,
     PrivateRedirect,
@@ -59,24 +70,31 @@ async def test_the_browser_refuses_blocked_platforms(page: Page, url: str) -> No
 
 
 @pytest.mark.parametrize(
-    "target", ["http://www.linkedin.com:65534/", "http://ca.indeed.com:65534/"]
+    ("target", "host"),
+    [
+        ("http://www.linkedin.com:65534/", "www.linkedin.com"),
+        ("http://ca.indeed.com:65534/", "ca.indeed.com"),
+    ],
 )
 async def test_redirects_to_blocked_platforms_dead_end(
-    browser: Browser, ats: MockATS, target: str
+    page: Page, ats: MockATS, monkeypatch: pytest.MonkeyPatch, target: str, host: str
 ) -> None:
-    # Routes never see a redirect hop, so the host resolver rules have to stop it. Every other
-    # host goes to a closed local port, so without the rule this fails differently, DNS or not.
-    rules = f"{resolver_rules()}, MAP * 127.0.0.1"
-    ruled = await browser.browser_type.launch(args=[f"--host-resolver-rules={rules}"])
-    try:
-        page = await (await new_context(ruled, allowed_hosts=LOCAL)).new_page()
-        with pytest.raises(PlaywrightError, match="ERR_CONNECTION_REFUSED"):
-            await page.goto(ats.url("redirect?to=http://unblocked.example:65534/"))
-        await page.wait_for_url(lambda u: u.startswith("chrome-error:"))
-        with pytest.raises(PlaywrightError, match="ERR_NAME_NOT_RESOLVED"):
-            await page.goto(ats.url(f"redirect?to={target}"))
-    finally:
-        await ruled.close()
+    # Routes never see a redirect hop, so the context's proxy has to stop it, before any lookup.
+    looked_up: list[str] = []
+
+    async def resolve(name: str, port: int) -> list[str]:
+        looked_up.append(name)
+        raise OSError("no lookups here")
+
+    monkeypatch.setattr(http, "resolve", resolve)
+    with (
+        capture_logs() as logs,
+        pytest.raises(PlaywrightError, match="ERR_SOCKS_CONNECTION_FAILED"),
+    ):
+        await page.goto(ats.url(f"redirect?to={target}"))
+    refused = [(e["host"], e["why"]) for e in logs if e["event"] == "apply.proxy_refused"]
+    assert refused == [(host, "blocked")]
+    assert looked_up == []
 
 
 async def test_a_private_redirect_stops_a_session_that_ends_normally(
@@ -505,6 +523,244 @@ async def test_a_page_cannot_reach_other_private_hosts(page: Page, ats: MockATS)
         "http://127.0.0.2:8000/api/ingest/run",
         "http://169.254.169.254/latest/",
     ]
+
+
+@dataclass
+class _Target:
+    """A private service the page must never reach; `hits` counts connections, not requests."""
+
+    port: int = 0
+    hits: int = 0
+
+    @property
+    def url(self) -> str:
+        # It listens on 127.0.0.1, which the tests' contexts allow, so it's named by localhost,
+        # which none of them do.
+        return f"http://localhost:{self.port}/"
+
+
+@pytest.fixture
+async def private_target() -> AsyncIterator[_Target]:
+    target = _Target()
+
+    def hit(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        target.hits += 1
+        writer.close()
+
+    server = await asyncio.start_server(hit, "127.0.0.1", 0)
+    target.port = server.sockets[0].getsockname()[1]
+    yield target
+    server.close()
+
+
+async def test_a_redirect_to_a_private_address_never_reaches_it(
+    page: Page, ats: MockATS, private_target: _Target
+) -> None:
+    with capture_logs() as logs, pytest.raises(PlaywrightError):
+        await page.goto(ats.url(f"redirect?to={private_target.url}"))
+    assert private_target.hits == 0
+    refused = [(e["host"], e["why"]) for e in logs if e["event"] == "apply.proxy_refused"]
+    assert refused == [("localhost", "private")]
+
+
+async def test_fetches_and_images_never_reach_a_private_address(
+    page: Page, ats: MockATS, private_target: _Target
+) -> None:
+    # Directly, which the route stops, and through a redirect, which no route sees.
+    urls = [private_target.url, ats.url(f"redirect?to={private_target.url}")]
+    await page.goto(ats.url("confirmation"))
+    await page.evaluate(
+        """(urls) => Promise.all(urls.flatMap((url) => [
+            fetch(url, { mode: "no-cors" }).catch(() => {}),
+            new Promise((done) => {
+                const img = new Image();
+                img.onload = img.onerror = done;
+                img.src = url;
+            }),
+        ]))""",
+        urls,
+    )
+    assert private_target.hits == 0
+
+
+async def test_a_websocket_never_reaches_a_private_address(
+    page: Page, ats: MockATS, private_target: _Target
+) -> None:
+    await page.goto(ats.url("confirmation"))
+    outcome = await page.evaluate(
+        """(url) => new Promise((done) => {
+            const socket = new WebSocket(url);
+            socket.onopen = () => done("open");
+            socket.onerror = () => done("error");
+        })""",
+        private_target.url.replace("http:", "ws:"),
+    )
+    assert outcome == "error"
+    assert private_target.hits == 0
+
+
+async def test_a_name_that_turns_private_after_the_check_never_reaches_it(
+    browser: Browser, private_target: _Target, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Public for the first lookup, the route's check, and private for every one after it.
+    answers = [["93.184.215.14"]]
+
+    async def rebinding(host: str, port: int) -> list[str]:
+        return answers.pop() if answers else ["127.0.0.1"]
+
+    monkeypatch.setattr(http, "resolve", rebinding)
+    # A browser that looks the name up itself gets the private answer too.
+    ruled = await browser.browser_type.launch(
+        args=["--host-resolver-rules=MAP rebind.test 127.0.0.1"]
+    )
+    try:
+        page = await (await new_context(ruled)).new_page()
+        with pytest.raises(PlaywrightError):
+            await page.goto(f"http://rebind.test:{private_target.port}/")
+    finally:
+        await ruled.close()
+    assert answers == []
+    assert private_target.hits == 0
+
+
+@pytest.fixture
+async def full_chromium(browser: Browser) -> AsyncIterator[Browser]:
+    """Full Chromium, the build a shown window runs, launched as Teky launches it."""
+    try:
+        full = await browser.browser_type.launch(
+            channel="chromium",
+            args=[f"--host-resolver-rules={resolver_rules()}", *PROXIED_ONLY_ARGS],
+        )
+    except PlaywrightError as exc:
+        pytest.skip(f"full chromium can't launch here: {str(exc).splitlines()[0]}")
+    yield full
+    await full.close()
+
+
+async def _udp_a_page_sends(page: Page, ats: MockATS) -> list[bytes]:
+    """Datagrams that reach a private port when a page aims WebRTC and WebTransport at it.
+
+    Chromium sends no WebTransport through a SOCKS proxy even with QUIC on, so this guards the
+    proxy and the WebRTC switches; --disable-quic is an extra layer it can't see.
+    """
+    received: list[bytes] = []
+
+    class Count(asyncio.DatagramProtocol):
+        def datagram_received(self, data: bytes, addr: tuple[str | object, int]) -> None:
+            received.append(data)
+
+    transport, _ = await asyncio.get_running_loop().create_datagram_endpoint(
+        Count, local_addr=("127.0.0.1", 0)
+    )
+    try:
+        # WebTransport only exists in a secure context, which 127.0.0.1 counts as.
+        await page.goto(ats.url("confirmation"))
+        # A STUN server and a peer's address, both of the page's choosing, then HTTP/3.
+        await page.evaluate(
+            """async (port) => {
+                const caller = new RTCPeerConnection({
+                    iceServers: [{ urls: `stun:127.0.0.1:${port}` }],
+                });
+                const callee = new RTCPeerConnection();
+                caller.createDataChannel("x");
+                await caller.setLocalDescription(await caller.createOffer());
+                await callee.setRemoteDescription(caller.localDescription);
+                await callee.setLocalDescription(await callee.createAnswer());
+                await caller.setRemoteDescription(callee.localDescription);
+                await caller.addIceCandidate({
+                    candidate: `candidate:1 1 udp 2122260223 127.0.0.1 ${port} typ host`,
+                    sdpMid: "0",
+                    sdpMLineIndex: 0,
+                });
+                for (const host of ["localhost", "127.0.0.1"]) {
+                    try {
+                        new WebTransport(`https://${host}:${port}/`).ready.catch(() => {});
+                    } catch {}
+                }
+                await new Promise((done) => setTimeout(done, 1500));
+            }""",
+            transport.get_extra_info("sockname")[1],
+        )
+    finally:
+        transport.close()
+    return received
+
+
+async def test_a_page_sends_no_udp_to_an_address_it_names(page: Page, ats: MockATS) -> None:
+    assert await _udp_a_page_sends(page, ats) == []
+
+
+async def test_a_shown_window_sends_no_udp_to_an_address_a_page_names(
+    full_chromium: Browser, ats: MockATS
+) -> None:
+    # Full Chromium reads a different WebRTC switch from the headless shell.
+    context = await new_context(full_chromium, allowed_hosts=LOCAL)
+    try:
+        assert await _udp_a_page_sends(await context.new_page(), ats) == []
+    finally:
+        await context.close()
+
+
+def _tls_issued_by_a_ca_at(url: str, tmp_path: Path) -> ssl.SSLContext:
+    """A server certificate for 127.0.0.1 whose issuer, unknown to Chromium, is said to be at
+    `url`, so Chromium goes to fetch it."""
+    issuer = ec.generate_private_key(ec.SECP256R1())
+    key = ec.generate_private_key(ec.SECP256R1())
+    now = datetime.now(UTC)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "127.0.0.1")]))
+        .issuer_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Unknown CA")]))
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(days=1))
+        .not_valid_after(now + timedelta(days=1))
+        .add_extension(
+            x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]),
+            critical=False,
+        )
+        .add_extension(
+            x509.AuthorityInformationAccess(
+                [
+                    x509.AccessDescription(
+                        AuthorityInformationAccessOID.CA_ISSUERS,
+                        x509.UniformResourceIdentifier(url),
+                    )
+                ]
+            ),
+            critical=False,
+        )
+        .sign(issuer, hashes.SHA256())
+    )
+    cert_file, key_file = tmp_path / "cert.pem", tmp_path / "key.pem"
+    cert_file.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    key_file.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert_file, key_file)
+    return context
+
+
+async def test_a_certificate_cannot_send_the_browser_to_a_private_address(
+    page: Page, private_target: _Target, tmp_path: Path
+) -> None:
+    # Chromium fetches a missing issuer itself, out of any route's sight.
+    def respond(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        writer.close()
+
+    tls = _tls_issued_by_a_ca_at(f"{private_target.url}ca.crt", tmp_path)
+    server = await asyncio.start_server(respond, "127.0.0.1", 0, ssl=tls)
+    try:
+        with pytest.raises(PlaywrightError, match="ERR_CERT_AUTHORITY_INVALID"):
+            await page.goto(f"https://127.0.0.1:{server.sockets[0].getsockname()[1]}/")
+    finally:
+        server.close()
+    assert private_target.hits == 0
 
 
 def test_resolver_rules_cover_every_blocked_domain() -> None:

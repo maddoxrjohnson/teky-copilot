@@ -3592,10 +3592,13 @@ async def test_a_session_refuses_blocked_platforms_and_keeps_evidence(
 ) -> None:
     async with application_session(browser, tmp_path, "app-1", allowed_hosts=LOCAL) as session:
         session.page.set_default_timeout(5000)
-        # The route stops a direct visit; only the resolver rules see a redirect hop.
+        # The route stops a direct visit; only the context's proxy sees a redirect hop.
         for url, error in (
             ("https://www.linkedin.com/jobs/view/123", "ERR_BLOCKED_BY_CLIENT"),
-            (ats.url("redirect?to=http://www.indeed.com:65534/viewjob"), "ERR_NAME_NOT_RESOLVED"),
+            (
+                ats.url("redirect?to=http://www.indeed.com:65534/viewjob"),
+                "ERR_SOCKS_CONNECTION_FAILED",
+            ),
         ):
             # Otherwise the wait below would see the previous attempt's error page.
             await session.page.goto("about:blank")

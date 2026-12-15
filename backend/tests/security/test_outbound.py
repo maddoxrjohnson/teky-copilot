@@ -64,13 +64,32 @@ def guarded(
         "::ffff:127.0.0.1",
         "100.64.0.1",
         "224.0.0.1",
+        # IPv4 carried inside IPv6: NAT64, IPv4-compatible and IPv4-translated.
+        "64:ff9b::a9fe:a9fe",
+        "64:ff9b:1::808:808",
+        "::a9fe:a9fe",
+        "::ffff:0:a9fe:a9fe",
+        # 6to4 and Teredo relays are refused whatever address they carry.
+        "2002:a9fe:a9fe::1",
+        "2002:808:808::1",
+        "2001:0:4136:e378:8000:63bf:5601:5601",
+        "2001:0:4136:e378:8000:63bf:f7f7:f7f7",
+        "fec0::1",
+        "4000::1",
     ],
 )
 def test_private_and_special_addresses_are_not_public(address: str) -> None:
     assert not is_public_address(address)
 
 
-@pytest.mark.parametrize("address", ["93.184.216.34", "2606:2800:220:1:248:1893:25c8:1946"])
+@pytest.mark.parametrize(
+    "address",
+    [
+        "93.184.216.34",
+        "2606:2800:220:1:248:1893:25c8:1946",
+        "64:ff9b::808:808",
+    ],
+)
 def test_internet_addresses_are_public(address: str) -> None:
     assert is_public_address(address)
 

@@ -18,6 +18,7 @@ from playwright.async_api import (
     BrowserContext,
     Page,
     Playwright,
+    ProxySettings,
     Request,
     Route,
     async_playwright,
@@ -25,8 +26,15 @@ from playwright.async_api import (
 from playwright.async_api import Error as PlaywrightError
 
 from teky import http
+from teky.apply.proxy import PublicOnlyProxy
 from teky.config import Settings
-from teky.http import BLOCKED_DOMAINS, BLOCKED_IN_ANY_COUNTRY, is_blocked_host, is_public_address
+from teky.http import (
+    BLOCKED_DOMAINS,
+    BLOCKED_IN_ANY_COUNTRY,
+    PublicOnlyBackend,
+    is_blocked_host,
+    is_public_address,
+)
 from teky.observability.metrics import BLOCKED_HOSTS
 
 log = structlog.get_logger()
@@ -53,7 +61,8 @@ class PrivateRedirect(Exception):
 
 def resolver_rules() -> str:
     # Chromium follows redirects without consulting Playwright's routes, so a redirect to a
-    # blocked platform would slip past them. Failing the DNS lookup stops that hop as well.
+    # blocked platform would slip past them. A context's proxy refuses that hop; failing the
+    # DNS lookup stops it in a browser without one, like the Google sign-in window.
     patterns = [p for domain in sorted(BLOCKED_DOMAINS) for p in (domain, f"*.{domain}")]
     patterns += [
         p for brand in sorted(BLOCKED_IN_ANY_COUNTRY) for p in (f"{brand}.*", f"*.{brand}.*")
@@ -67,10 +76,17 @@ def _without_query(url: str) -> str:
 
 
 WINDOW = {"left": 40, "top": 40, "width": 1300, "height": 1000}
+# WebRTC sends UDP straight to any address a page names, and no proxy carries UDP. The headless
+# shell and full Chrome take the same policy under different switches. QUIC is UDP as well.
+PROXIED_ONLY_ARGS = (
+    "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+    "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+    "--disable-quic",
+)
 
 
 async def launch_browser(playwright: Playwright, *, headless: bool = True) -> Browser:
-    args = [f"--host-resolver-rules={resolver_rules()}"]
+    args = [f"--host-resolver-rules={resolver_rules()}", *PROXIED_ONLY_ARGS]
     if not headless:
         args += [
             f"--window-position={WINDOW['left']},{WINDOW['top']}",
@@ -171,8 +187,8 @@ class _Guard:
 
     A careers page from an email is untrusted. Without the address check it could point this
     browser at the dashboard API on localhost or a box on the LAN, the same way http.py's
-    PublicOnlyBackend stops the HTTP client. Chromium resolves the name again itself, so this
-    narrows what a hostile page can reach rather than pinning the address.
+    PublicOnlyBackend stops the HTTP client. The context's proxy (proxy.py) is what pins the
+    address and stops what routes never see; this gives the requests they do see a clear error.
     """
 
     def __init__(self, allowed_hosts: frozenset[str]) -> None:
@@ -198,8 +214,8 @@ class _Guard:
         """Close every page in the context once a redirect hop goes to a private address, or
         to one that can't be checked.
 
-        Routes never see a hop, so this runs from the request event, after Chromium has already
-        sent that first request. Blocked platforms are left to the resolver rules.
+        Routes never see a hop, so this runs from the request event; the hop itself never gets
+        past the context's proxy. Blocked platforms are left to the proxy.
         """
         url = request.url
         host = (urlsplit(url).hostname or "").lower().rstrip(".")
@@ -288,23 +304,36 @@ async def new_context(
     allowed_hosts: frozenset[str] = frozenset(),
     shown: bool = False,
 ) -> BrowserContext:
-    """A fresh context that won't talk to the blocked platforms or to private addresses.
+    """A fresh context that won't talk to the blocked platforms or to private addresses: all
+    of its traffic goes through a proxy of its own, closed with it.
 
-    Every request to a blocked platform, whether the route or the resolver rules stopped it, is
-    appended to `blocked` when that's given. `allowed_hosts` are private hosts let through.
+    A page's request to a blocked platform, whether the route or the proxy stopped it, is
+    appended to `blocked` when that's given. A WebSocket, beacon or Chromium's own fetch the
+    proxy refuses fires no `requestfailed`, so only the metric and log record it.
+    `allowed_hosts` are private hosts let through.
     A `shown` context is for a window on the user's screen: its pages take the window's own
     size. A fixed one taller than the window leaves the bottom of the page where no scrolling
     reaches it.
     """
-    # Service workers can fetch past context routes, so they're switched off.
-    context = await browser.new_context(
-        service_workers="block",
-        accept_downloads=False,
-        viewport=None if shown else {"width": 1280, "height": 900},
-        no_viewport=shown,
-        # Twice the pixels, so the prepared form's screenshot stays legible zoomed in on review.
-        device_scale_factor=None if shown else 2,
-    )
+    proxy = PublicOnlyProxy(PublicOnlyBackend(allowed_hosts=allowed_hosts))
+    # Chromium sends loopback and link-local addresses (cloud metadata among them) past a
+    # proxy unless told not to.
+    through = ProxySettings(server=await proxy.start(), bypass="<-loopback>")
+    try:
+        # Service workers can fetch past context routes, so they're switched off.
+        context = await browser.new_context(
+            service_workers="block",
+            accept_downloads=False,
+            viewport=None if shown else {"width": 1280, "height": 900},
+            no_viewport=shown,
+            # Twice the pixels, so the prepared form's screenshot stays legible zoomed in on review.
+            device_scale_factor=None if shown else 2,
+            proxy=through,
+        )
+    except BaseException:
+        proxy.close()
+        raise
+    context.on("close", lambda _: proxy.close())
     context.set_default_timeout(ACTION_TIMEOUT_MS)
     context.set_default_navigation_timeout(NAVIGATION_TIMEOUT_MS)
     guard = _Guard(allowed_hosts)

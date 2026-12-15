@@ -34,6 +34,13 @@ def experienced_master() -> MasterResume:
 
 
 @pytest.fixture(autouse=True)
+def public_dns() -> None:
+    """Real lookups here, as Chromium made them before its traffic went through each context's
+    proxy. The shared stand-in gives every name one public address that never answers, so a
+    page would wait out every connection to it."""
+
+
+@pytest.fixture(autouse=True)
 def quick_menus(monkeypatch: pytest.MonkeyPatch) -> None:
     # The mock's lists are drawn at once, and every dropdown read paid a full real-site poll:
     # about a third of each Workday wizard test.
