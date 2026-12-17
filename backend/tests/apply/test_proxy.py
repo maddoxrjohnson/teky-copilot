@@ -72,6 +72,7 @@ async def socks_connect(
     return reply[1], reader, writer
 
 
+@pytest.mark.public_network
 async def test_the_proxy_connects_to_the_address_it_checked() -> None:
     proxy, inner, lookups = await started(
         {"rebind.example.com": [["93.184.216.34"], ["127.0.0.1"]]}
@@ -88,6 +89,7 @@ async def test_the_proxy_connects_to_the_address_it_checked() -> None:
     assert inner.connected == ["93.184.216.34"]
 
 
+@pytest.mark.public_network
 @pytest.mark.parametrize(
     ("host", "code", "why"),
     [
@@ -116,6 +118,7 @@ async def test_the_proxy_refuses_what_a_page_must_not_reach(
         assert lookups == []
 
 
+@pytest.mark.public_network
 @pytest.mark.parametrize(
     ("address", "code"),
     [

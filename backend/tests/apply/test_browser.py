@@ -599,6 +599,7 @@ async def test_a_websocket_never_reaches_a_private_address(
     assert private_target.hits == 0
 
 
+@pytest.mark.public_network
 async def test_a_name_that_turns_private_after_the_check_never_reaches_it(
     browser: Browser, private_target: _Target, monkeypatch: pytest.MonkeyPatch
 ) -> None:

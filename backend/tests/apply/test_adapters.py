@@ -2270,6 +2270,12 @@ async def test_a_form_page_that_answers_an_error_is_a_blocker_not_a_crash(
     async def error_page(route: Route) -> None:
         await route.fulfill(status=status, content_type="text/html", body=body)
 
+    async def offline(route: Route) -> None:
+        await route.abort()
+
+    # The page sits at the real site's address, so its fonts and anything else it asks for would
+    # otherwise go out to that site.
+    await page.route("**/*", offline)
     await page.route(f"{adapter.application_url(url)}**", error_page)
     await adapter.open(page, url)
     assert await adapter.detect_blockers(page) == blockers

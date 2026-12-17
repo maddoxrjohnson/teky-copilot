@@ -85,4 +85,5 @@ markers = [
     "db: requires a running Postgres",
     "tectonic: compiles real LaTeX with the tectonic binary",
     "browser: drives a real Chromium through Playwright",
+    "public_network: lets an apply proxy take a public host whose lookups the test stands in for",
 ]

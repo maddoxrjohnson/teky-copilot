@@ -1,3 +1,4 @@
+import ipaddress
 import os
 from collections.abc import AsyncIterator, Iterator
 
@@ -8,6 +9,8 @@ from playwright.async_api import Error as PlaywrightError
 from teky.apply import form
 from teky.apply.browser import launch_browser, new_context
 from teky.apply.profile import Profile, load_profile
+from teky.apply.proxy import _NOT_ALLOWED, PublicOnlyProxy
+from teky.http import is_blocked_host
 from teky.resume.models import MasterResume, load_master
 from tests.apply.mock_ats import CAPTURES, LOCAL, MockATS
 from tests.resume.canned import EXPERIENCED, FIXTURES, MASTER
@@ -38,6 +41,39 @@ def public_dns() -> None:
     """Real lookups here, as Chromium made them before its traffic went through each context's
     proxy. The shared stand-in gives every name one public address that never answers, so a
     page would wait out every connection to it."""
+
+
+def _stays_off_the_internet(host: str) -> bool:
+    """Whether the proxy can only refuse this host or reach this machine with it."""
+    name = host.lower().rstrip(".")
+    if is_blocked_host(name) or name == "localhost" or name.endswith(".localhost"):
+        return True
+    try:
+        return not ipaddress.ip_address(name).is_global
+    except ValueError:
+        return False
+
+
+@pytest.fixture(autouse=True)
+def no_internet(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    # A replayed capture still names the real site's images and scripts, and a test that
+    # quietly fetched them would pass or fail with the internet.
+    if request.node.get_closest_marker("public_network"):
+        yield
+        return
+    reached: list[str] = []
+    open_ = PublicOnlyProxy._open
+
+    async def local_only(self: PublicOnlyProxy, host: str, port: int) -> object:
+        if _stays_off_the_internet(host):
+            return await open_(self, host, port)
+        reached.append(f"{host}:{port}")
+        return _NOT_ALLOWED
+
+    monkeypatch.setattr(PublicOnlyProxy, "_open", local_only)
+    yield
+    if reached:
+        pytest.fail(f"the page tried to reach the internet: {', '.join(sorted(set(reached)))}")
 
 
 @pytest.fixture(autouse=True)
