@@ -94,8 +94,13 @@ changing anything in the API.
 - Everything that leaves your machine waits for you. Outreach is always a draft until you approve
   it in the review queue. An application only reaches `approved` when you resolve its review, and
   submit checks again that the form it fills is the one you approved. By default
-  `TEKY_APPLY_DRY_RUN=true` also stops short of the submit button. The worst a successful injection
-  can do is put a bad draft in front of you.
+  `TEKY_APPLY_DRY_RUN=true` also stops short of the submit button. Approval guards the final
+  submit, not preparation: preparing an application fills the real form on the employer's
+  site, uploads your resume and can create an account there before you have looked at it, and
+  a site can read or autosave what was typed even if you never submit. So a successful injection
+  can't send an application or a message, but it can get wrong answers typed into a form that
+  site may keep. Prepare only for employers you would share those details with, and practice
+  with made-up profile data.
 
 **Secrets leak.** Settings hold keys as `SecretStr`, and `GET /api/settings` returns an allowlist
 of fields that only says whether each key is set. A test fails if a field named like a secret is
