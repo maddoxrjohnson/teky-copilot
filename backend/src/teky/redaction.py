@@ -40,14 +40,18 @@ def _hide(key: object, value: Any) -> bool:
 
 
 def redact(value: Any, depth: int = 0) -> Any:
-    if depth > _MAX_DEPTH:
-        return value
     if isinstance(value, str):
         return redact_text(value)
+    if isinstance(value, Mapping | list | tuple | set | frozenset) and depth > _MAX_DEPTH:
+        # Masked rather than passed through unread, so deep nesting can't hide a secret.
+        return REDACTED
     if isinstance(value, Mapping):
         return {k: REDACTED if _hide(k, v) else redact(v, depth + 1) for k, v in value.items()}
-    if isinstance(value, list | tuple):
-        return type(value)(redact(item, depth + 1) for item in value)
+    if isinstance(value, list | set | frozenset):
+        return [redact(item, depth + 1) for item in value]
+    if isinstance(value, tuple):
+        # A plain tuple: a namedtuple can't be rebuilt from one iterable.
+        return tuple(redact(item, depth + 1) for item in value)
     return value
 
 

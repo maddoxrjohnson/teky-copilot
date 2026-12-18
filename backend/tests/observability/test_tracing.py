@@ -78,6 +78,34 @@ async def test_a_failed_task_marks_its_span_and_metric(spans: InMemorySpanExport
     assert task_runs("ingest_now", "error") == before + 1
 
 
+async def test_a_failed_task_keeps_credentials_out_of_its_span(
+    spans: InMemorySpanExporter,
+) -> None:
+    token = "ya29." + "leakedtoken" * 2
+
+    async def refresh(ctx: dict[str, Any]) -> None:
+        try:
+            raise ValueError(f"cause carried {token}")
+        except ValueError as cause:
+            error = RuntimeError(f"refresh failed with {token}")
+            error.add_note(f"note carried {token}")
+            raise error from cause
+
+    with pytest.raises(RuntimeError):
+        await traced_task("refresh", refresh)({})
+
+    [span] = spans.get_finished_spans()
+    [event] = span.events
+    assert token not in (span.status.description or "")
+    assert span.status.description.startswith("RuntimeError: refresh failed with ")
+    assert event.attributes is not None
+    assert all(token not in str(value) for value in event.attributes.values())
+    stacktrace = str(event.attributes["exception.stacktrace"])
+    assert "cause carried [redacted]" in stacktrace
+    assert "note carried [redacted]" in stacktrace
+    assert event.attributes["exception.type"] == "RuntimeError"
+
+
 async def test_a_timed_out_task_counts_as_cancelled(spans: InMemorySpanExporter) -> None:
     async def slow(ctx: dict[str, Any]) -> None:
         await asyncio.sleep(10)

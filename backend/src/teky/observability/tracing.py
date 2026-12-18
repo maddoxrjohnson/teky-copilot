@@ -2,6 +2,7 @@ import asyncio
 import functools
 import inspect
 import time
+import traceback
 from collections.abc import Callable, Coroutine
 from typing import Any
 
@@ -21,6 +22,7 @@ from structlog.types import EventDict, WrappedLogger
 from teky import __version__
 from teky.config import Settings
 from teky.observability.metrics import TASK_DURATION
+from teky.redaction import redact_text
 
 # A proxy until a provider is set, so with tracing off every span is a no-op.
 tracer = trace.get_tracer("teky")
@@ -129,9 +131,19 @@ def traced_task(name: str, task: Task) -> Task:
                 outcome = "cancelled"
                 raise
             except Exception as exc:
-                span.record_exception(exc)
+                # The SDK would copy the raw message and traceback into the span.
+                trace_text = "".join(traceback.format_exception(exc))
+                span.record_exception(
+                    exc,
+                    attributes={
+                        "exception.message": redact_text(str(exc)),
+                        "exception.stacktrace": redact_text(trace_text),
+                    },
+                )
                 span.set_status(
-                    trace.Status(trace.StatusCode.ERROR, f"{type(exc).__name__}: {exc}")
+                    trace.Status(
+                        trace.StatusCode.ERROR, f"{type(exc).__name__}: {redact_text(str(exc))}"
+                    )
                 )
                 raise
             else:
